@@ -32,6 +32,8 @@ STATUS_VALUES = ('done', 'review', 'draft', 'doing', 'todo')
 TASK_PHASE = {'prep': '준비', 'notice': '안내', 'run': '진행', 'close': '마무리'}
 # 자료를 아직 붙이지 않은 할 일에서 Claude에게 보낼 부탁 문구
 TASK_PROMPT = '「{project}」 보드의 ‘{title}’에 필요한 자료를 붙여 주세요. 이미 있는 자료는 링크로 넣고, 없는 자료는 만들어서 넣어 주세요.'
+# 결재 문서 보드에서 기안문이 아직 없는 문서를 눌렀을 때 보여 주는 부탁 문구
+DRAFT_PROMPT = '「{project}」 보드의 ‘{title}’ 기안문 초안을 써서 보드에 넣어 주세요.'
 CONFIRM = '[확인 필요]'
 MAX_MONEY = 2**53 - 1
 DOC_NO = re.compile(r'^\S+-\d+$')
@@ -359,6 +361,13 @@ def check(data):
 
     if 'guide' in data: out.append(guide_check(data))
 
+    # 길잡이 문서(need)는 보드를 만들 때 기안문 초안을 함께 넣는다. 빠진 문서를 알려 준다(결재를 마친 문서는 에듀파인에 있으니 뺀다)
+    wanted = [d for d in data['docs'] if d.get('need') and d['status'] != 'done']
+    if wanted:
+        bare = [d['title'] for d in wanted if not d.get('draft')]
+        add('기안문 초안', '기안문 초안', 'warn' if bare else 'ok',
+            f"기안문 초안이 없는 문서: {', '.join(bare)}" if bare else f'결재할 문서 {len(wanted)}개에 기안문 초안이 모두 있어요.')
+
     for doc, _, res in draft_results:
         left = [r for r in res if r['status'] != 'ok']
         add('기안문', f"{doc.get('kind') or '품의'} 기안문", gm.overall(res),
@@ -490,7 +499,8 @@ def page_data(data, results):
              'date_text': fmt(d['date']) if d.get('date') else '', 'due_text': fmt(d['due']) if d.get('due') else '',
              'amount': money.get(d['id']) if use['budget'] else None, 'draft': papers.get(d['id']),
              'links': d.get('links', []), 'note': d.get('note', ''), 'checklist': checklist(d), 'images': shown_images(d),
-             'ask': TASK_PROMPT.format(project=data['project'], title=d['title'])}
+             'ask': TASK_PROMPT.format(project=data['project'], title=d['title']),
+             'draft_ask': DRAFT_PROMPT.format(project=data['project'], title=d['title'])}
             for d, group in order]
     schedule = [{**s, 'date_text': fmt(s['date']), 'days': (day(s['date']) - today).days}
                 for s in sorted(data.get('schedule', []), key=lambda s: s['date'])]

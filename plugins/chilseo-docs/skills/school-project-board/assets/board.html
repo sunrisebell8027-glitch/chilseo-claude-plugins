@@ -223,7 +223,8 @@ a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outli
 dialog.viewer { border: 0; padding: 0; border-radius: var(--radius-panel); background: var(--raised); color: var(--ink);
   width: min(960px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-shadow: 0 24px 64px rgba(0, 0, 0, .28); }
 dialog.viewer::backdrop { background: rgba(0, 0, 0, .5); }
-dialog.viewer .bar { position: sticky; top: 0; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; background: var(--raised);
+/* 예산 막대의 .bar(높이 8px, 넘침 숨김)와 이름이 같아서 높이·넘침·모서리를 되돌린다. 안 그러면 머리줄과 닫기 단추가 잘린다 */
+dialog.viewer .bar { height: auto; overflow: visible; border-radius: 0; position: sticky; top: 0; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; background: var(--raised);
   border-bottom: 1px solid var(--line); }
 dialog.viewer .bar b { flex: 1; min-width: 0; font-size: .9375rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 dialog.viewer .bar button { all: unset; box-sizing: border-box; cursor: pointer; min-height: 44px; padding: 0 16px; border-radius: 8px; font-size: .875rem;
@@ -358,6 +359,26 @@ dialog.viewer img { display: block; width: 100%; min-width: 560px; height: auto;
 .toast { margin: 0; min-height: 1.4em; font-size: .8125rem; color: var(--ok); font-weight: 600; }
 .paper-checks { border-top: 1px solid var(--line); padding-top: 12px; }
 .paper-stuff { display: grid; gap: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
+/* 기안문 바로 보기: 화면 아래에 떠 있는 단추 하나. 누르면 기안문이 창으로 열리고 제목·본문을 복사한다(어디까지 내려와 있든 한 번에).
+   강조 버튼(채운 버튼)과 겹치지 않게 흰 바탕 알약 모양으로 두고, 맨 아래 글을 가리지 않게 본문 아래 여백을 늘린다 */
+.fab { all: unset; box-sizing: border-box; cursor: pointer; position: fixed; z-index: 20; display: inline-flex; align-items: center; gap: 8px;
+  right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  min-height: 48px; padding: 0 20px 0 16px; border-radius: 999px; background: var(--raised); color: var(--accent); font-size: .9375rem; font-weight: 700;
+  box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-satellite); transition: transform .15s ease, background-color .15s ease; }
+.fab svg { width: 16px; height: 16px; flex: none; }
+.fab:hover { background: var(--well); }
+.fab:active { transform: scale(.98); }
+.fab:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+body.has-fab { padding-bottom: 112px; }
+dialog.viewer.drafts { width: min(720px, calc(100vw - 24px)); }
+/* 머리줄(이름 · 닫기)은 늘 보이고 아래 칸만 스크롤한다 */
+dialog.viewer.drafts[open] { display: flex; flex-direction: column; overflow: hidden; }
+dialog.viewer.drafts .bar { flex: none; }
+dialog.viewer.drafts .scroll { flex: 1; min-height: 0; background: var(--raised); padding: 16px 20px 24px; display: grid; gap: 16px; align-content: start; }
+.draft-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.draft-tabs .choice { font-size: .875rem; min-height: 44px; padding: 6px 14px; text-align: left; }
+.draft-sheet { display: grid; gap: 16px; min-width: 0; }
+@media print { .fab { display: none; } }
 .note { margin: 0; font-size: .875rem; color: var(--ink-soft); }
 .receipt { display: grid; gap: 6px; padding-top: 12px; border-top: 1px dashed var(--line); font-size: .8125rem; }
 .receipt li { display: flex; justify-content: space-between; gap: 12px; }
@@ -533,6 +554,11 @@ details summary:hover { color: var(--accent); }
     <div class="scroll"><img id="viewerImg" alt=""></div>
   </dialog>
 </div>
+<button type="button" class="fab" id="draftFab" hidden aria-haspopup="dialog"></button>
+<dialog class="viewer drafts" id="draftDlg" aria-labelledby="draftDlgName">
+  <div class="bar"><b id="draftDlgName">기안문</b><button type="button" id="draftDlgShut">닫기</button></div>
+  <div class="scroll"><div class="draft-tabs" id="draftTabs" hidden></div><div class="draft-sheet" id="draftSheet"></div></div>
+</dialog>
 <textarea class="clip" id="clip" aria-hidden="true" tabindex="-1"></textarea>
 
 <script>
@@ -799,7 +825,7 @@ function pick(i, keep) {
   const x = make('button', null, 'close'); x.type = 'button'; x.innerHTML = ICON.close; x.appendChild(make('span', '닫기')); x.addEventListener('click', shut);
   k.appendChild(x); head.appendChild(k);
   head.appendChild(make('h3', title, 't')); paper.appendChild(head);
-  if (!d) drawNeed(e); else if (d.draft) drawDraft(d); else drawInfo(e);
+  if (!d) drawNeed(e); else if (d.draft) drawDraft(d, paper); else drawInfo(e);
   place();
 }
 
@@ -825,28 +851,34 @@ function askBox(text, note) {
   b.addEventListener('click', () => copy(text, toast, '부탁 문구를 복사했어요. Claude 대화창에 붙여 넣어 주세요.'));
 }
 
-function drawDraft(d) {
+function drawDraft(d, into, bare) {
+  const paper = into;
   const g = d.draft;
   const meta = make('dl', null, 'paper-meta');
   meta.appendChild(make('dt', '수신')); meta.appendChild(make('dd', g.receiver));
   if (g.via) { meta.appendChild(make('dt', '(경유)')); meta.appendChild(make('dd', g.via)); }
   paper.appendChild(meta);
+  // 복사 단추: 문서 흐름의 종이에서는 본문 아래, 바로 보기 창에서는 본문 위(휴대폰에서 내리지 않고 누른다)
+  const actions = () => {
+    const act = make('div', null, 'actions');
+    const t = make('button', '제목 복사하기', 'btn line'); t.type = 'button';
+    const b = make('button', '본문 복사하기', 'btn'); b.type = 'button';
+    act.append(t, b); paper.appendChild(act);
+    const toast = make('p', null, 'toast'); toast.setAttribute('role', 'status'); toast.setAttribute('aria-live', 'polite'); paper.appendChild(toast);
+    t.addEventListener('click', () => copy(g.title, toast, '제목을 복사했어요. 에듀파인 제목 칸에 붙여 넣어 주세요.'));
+    b.addEventListener('click', () => copy(g.copy_body, toast, '본문을 복사했어요. 에듀파인 본문 칸에 붙여 넣어 주세요.'));
+  };
+  if (bare) actions();
   const body = make('div', null, 'paper-body');
   g.lines.forEach(l => body.appendChild(make('div', l.text, l.depth < 0 ? 'att' : 'ln l' + l.depth)));
   paper.appendChild(body);
   if (g.lines.length > 12) {
-    body.classList.add('clip'); body.id = 'paperBody';
-    const more = make('button', '본문 모두 보기', 'more'); more.type = 'button'; more.setAttribute('aria-controls', 'paperBody'); more.setAttribute('aria-expanded', 'false');
+    body.classList.add('clip'); body.id = bare ? 'sheetBody' : 'paperBody';
+    const more = make('button', '본문 모두 보기', 'more'); more.type = 'button'; more.setAttribute('aria-controls', body.id); more.setAttribute('aria-expanded', 'false');
     more.addEventListener('click', () => { const opened = body.classList.toggle('clip') === false; more.textContent = opened ? '본문 접기' : '본문 모두 보기'; more.setAttribute('aria-expanded', String(opened)); });
     paper.appendChild(more);
   }
-  const act = make('div', null, 'actions');
-  const t = make('button', '제목 복사하기', 'btn line'); t.type = 'button';
-  const b = make('button', '본문 복사하기', 'btn'); b.type = 'button';
-  act.append(t, b); paper.appendChild(act);
-  const toast = make('p', null, 'toast'); toast.setAttribute('role', 'status'); toast.setAttribute('aria-live', 'polite'); paper.appendChild(toast);
-  t.addEventListener('click', () => copy(g.title, toast, '제목을 복사했어요. 에듀파인 제목 칸에 붙여 넣어 주세요.'));
-  b.addEventListener('click', () => copy(g.copy_body, toast, '본문을 복사했어요. 에듀파인 본문 칸에 붙여 넣어 주세요.'));
+  if (!bare) actions();
   const open = g.checks.filter(c => c.status !== 'ok');
   const box = make('details', null, 'passed paper-checks');
   const sm = document.createElement('summary');
@@ -857,7 +889,7 @@ function drawDraft(d) {
   const ul = make('ul', null, 'checks'); open.concat(g.checks.filter(c => c.status === 'ok')).forEach(c => ul.appendChild(checkItem(c))); box.appendChild(ul);
   paper.appendChild(box);
   // 기안문이 있어도 그 문서에 붙인 자료(한글 파일 위치, 링크, 할 것)는 아래에 이어서 보여 준다
-  if (d.note || d.images.length || d.links.length || d.checklist.length) {
+  if (!bare && (d.note || d.images.length || d.links.length || d.checklist.length)) {
     const stuff = make('div', null, 'paper-stuff');
     drawStuff(d, stuff);
     paper.appendChild(stuff);
@@ -878,6 +910,7 @@ function drawInfo(e) {
   if (OFFICE) {
     paper.appendChild(make('p', d.status === 'done' ? '결재를 마친 문서예요. 본문은 에듀파인에서 볼 수 있어요.'
       : d.status === 'todo' ? '아직 기안문을 쓰지 않았어요. 쓰면 여기에서 바로 볼 수 있어요.' : '기안문을 보드에 넣으면 여기에서 바로 볼 수 있어요.', 'note'));
+    if (d.status !== 'done' && d.need) askBox(d.draft_ask);
   } else if (!d.note && !d.images.length && !d.links.length && !d.checklist.length) {
     paper.appendChild(make('p', '자료를 붙이면 여기에서 바로 열 수 있어요. 아래 문구를 Claude에게 보내면 찾아 붙이거나 만들어 드려요.', 'note'));
     askBox(d.ask);
@@ -915,6 +948,30 @@ function drawStuff(d, into) {
     });
     sec.appendChild(ul); paper.appendChild(sec);
   }
+}
+
+// 기안문 바로 보기: 기안문이 있는 문서가 하나라도 있으면 화면 아래에 단추를 띄운다. 여러 개면 창 위쪽에서 고른다(처음에는 아직 결재하지 않은 첫 문서)
+const drafted = OFFICE ? B.docs.filter(d => d.draft) : [];
+function showDraft(i) {
+  const d = drafted[i], sheet = $('draftSheet');
+  sheet.textContent = '';
+  const head = make('div', null, 'paper-head');
+  const k = make('span', null, 'k'); if (d.kind) k.appendChild(make('span', d.kind)); k.appendChild(make('span', d.status_label, 'pill ' + d.status));
+  head.appendChild(k); head.appendChild(make('h3', d.title, 't')); sheet.appendChild(head);
+  drawDraft(d, sheet, true);
+  [...$('draftTabs').children].forEach((b, j) => b.setAttribute('aria-pressed', String(j === i)));
+}
+if (drafted.length) {
+  const fab = $('draftFab');
+  fab.innerHTML = ICON.doc; fab.appendChild(make('span', drafted.length > 1 ? `기안문 ${drafted.length}개 보기` : '기안문 보기'));
+  fab.hidden = false; document.body.classList.add('has-fab');
+  if (drafted.length > 1) {
+    $('draftTabs').hidden = false;
+    drafted.forEach((d, i) => { const b = make('button', d.title, 'choice'); b.type = 'button'; b.addEventListener('click', () => showDraft(i)); $('draftTabs').appendChild(b); });
+  }
+  fab.addEventListener('click', () => { const at = drafted.findIndex(d => d.status !== 'done'); showDraft(at < 0 ? 0 : at); $('draftDlg').showModal(); });
+  $('draftDlgShut').addEventListener('click', () => $('draftDlg').close());
+  $('draftDlg').addEventListener('click', e => { if (e.target === $('draftDlg')) $('draftDlg').close(); });
 }
 
 function copy(text, toast, done) {

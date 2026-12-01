@@ -36,7 +36,7 @@ global.document = {
   getElementById: __el,
   querySelector(sel) { return __el('query:' + sel); }, querySelectorAll() { return []; },
   createElement() { return new Element(); }, createTextNode(text) { const e = new Element(); e.textContent = text; return e; },
-  documentElement: new Element(), execCommand() { return false; }
+  documentElement: new Element(), body: new Element(), execCommand() { return false; }
 };
 global.localStorage = { getItem() { throw Error('localStorage disabled'); }, setItem() { throw Error('localStorage disabled'); }, removeItem() { throw Error('localStorage disabled'); } };
 global.matchMedia = () => ({ matches: false, addEventListener() {} });
@@ -50,6 +50,8 @@ const ids = ['guide', 'decide', 'docs', 'money', 'budget', 'schedule', 'checks',
 console.log(JSON.stringify({
   heads: Object.fromEntries(['eyebrow', 'decideHead', 'docsHead', 'windowTitle', 'checkHead', 'flow', 'decideList', 'moneyHead', 'budgetHead'].map(k => [k, text(__el(k))])),
   paper: text(paper),
+  fab: drafted.length ? text(__el('draftFab')) : '',
+  sheet: (() => { if (!drafted.length) return ''; showDraft(0); return text(__el('draftSheet')); })(),
   hidden: Object.fromEntries(ids.map(k => [k, __el(k).hidden])),
   areas: __el('query:.bento').style.props,
 }));
@@ -500,6 +502,31 @@ class BoardTest(unittest.TestCase):
             self.assertIn(word, paper)
         self.assertLess(paper.index('본문 복사하기'), paper.index('자료 열기'))
         self.assertNotIn('기안문을 보드에 넣으면', paper)
+
+    @unittest.skipUnless(shutil.which('node'), 'node가 없어요')
+    def test_floating_button_opens_the_draft_anywhere(self):
+        page = render_page(copy.deepcopy(SAMPLE))  # 기안문이 하나 있는 보드
+        self.assertEqual(page['fab'], '기안문 보기')
+        for word in ('수신', '내부결재', '제목 복사하기', '본문 복사하기'):
+            self.assertIn(word, page['sheet'])
+        self.assertNotIn('자료 열기', page['sheet'])  # 창에는 기안문만, 붙인 자료는 문서 흐름에서 본다
+        data = copy.deepcopy(SAMPLE)
+        for d in data['docs']: d.pop('draft', None)
+        data['amounts'] = {'buy2': 208000}
+        self.assertEqual(render_page(data)['fab'], '')  # 기안문이 없으면 단추도 없다
+        self.assertEqual(render_page(copy.deepcopy(TASK))['fab'], '')  # 작업형 보드에는 없다
+
+    def test_needed_doc_without_a_draft_is_flagged_and_offers_a_request(self):
+        data = copy.deepcopy(SAMPLE)
+        row = lambda d: next(c for c in bb.check(copy.deepcopy(d)) if c['id'] == '기안문 초안')
+        self.assertEqual(row(data)['status'], 'warn')  # 결과 보고(아직)에는 초안이 없다
+        self.assertIn('기안문 초안이 없는 문서', row(data)['detail'])
+        report = next(d for d in data['docs'] if d['id'] == 'report')
+        report['status'] = 'done'; report['doc_no'] = '한빛초등학교-9999'; report['date'] = '2026-12-01'
+        self.assertEqual(row(data)['status'], 'ok')
+        fresh = copy.deepcopy(SAMPLE)
+        out = bb.page_data(fresh, bb.check(fresh))
+        self.assertIn('기안문 초안을 써서 보드에 넣어 주세요', next(d for d in out['docs'] if d['id'] == 'report')['draft_ask'])
 
     @unittest.skipUnless(shutil.which('node'), 'node가 없어요')
     def test_task_item_without_materials_offers_a_request(self):
