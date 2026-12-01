@@ -179,9 +179,12 @@ def heading_title(text):
     """'1. 근거' · 'Ⅰ 근거' · '근거' → '근거'. 번호는 상자가 차례대로 단다."""
     return HEAD_NUMBER.sub('',text,count=1).strip() or text.strip()
 
-# Body-table style from a teacher's own Hangul revision: blue lines,
-# tinted header row with a double bottom rule, a 0.4 mm outer frame.
-TABLE_LINE='#6182D6'; TABLE_HEAD_FILL='#DFE6F7'; TABLE_OUTER='0.4 mm'
+# Body-table style: achromatic, to match the gray section-title box.
+# One template for every body table — each cell gets all four sides.
+TABLE_HEAD_FILL='#E7E7E7'                      # 머리행 바탕 — 연회색
+TABLE_OUTER=('SOLID','0.4 mm','#000000')       # 표 바깥 네 면
+TABLE_HEAD_RULE=('DOUBLE_SLIM','0.5 mm','#000000')  # 머리행 아래
+TABLE_INNER=('SOLID','0.12 mm','#808080')      # 안쪽 선
 ALIGN={'center':'CENTER','justify':'JUSTIFY','left':'LEFT','right':'RIGHT'}
 # Wrapped "가. …" lines start under the text, not under the marker (내어쓰기 16 pt).
 HANG_INDENT='-1600'
@@ -189,14 +192,13 @@ HANG_INDENT='-1600'
 CELL_MARGIN='283'
 HANG_MARK=re.compile(r'^(?:[가-하]\.|\d+\)|\(\d+\)|[가-하]\))\s')
 def cell_border(ri,ci,ncols,nrows=None):
-    """Return (left, right, top, bottom, fill) for a cell by its position."""
-    last_row=nrows is not None and ri==nrows-1
-    if ri==0:
-        return (('SOLID',TABLE_OUTER if ci==0 else '0.15 mm'),('SOLID',TABLE_OUTER if ci==ncols-1 else '0.15 mm'),
-                ('SOLID',TABLE_OUTER),('DOUBLE_SLIM','0.5 mm'),TABLE_HEAD_FILL)
-    left=('SOLID',TABLE_OUTER if ci==0 else '0.12 mm');right=('SOLID',TABLE_OUTER if ci==ncols-1 else '0.12 mm')
-    top=('DOUBLE_SLIM','0.5 mm') if ri==1 else ('SOLID','0.12 mm')
-    return (left,right,top,('SOLID',TABLE_OUTER if last_row else '0.12 mm'),None)
+    """Return (left, right, top, bottom, fill) for a cell by its position.
+    Each side is (type, width, color). nrows=None: the last row is unknown."""
+    left=TABLE_OUTER if ci==0 else TABLE_INNER
+    right=TABLE_OUTER if ci==ncols-1 else TABLE_INNER
+    top=TABLE_OUTER if ri==0 else TABLE_HEAD_RULE if ri==1 else TABLE_INNER
+    bottom=TABLE_HEAD_RULE if ri==0 else TABLE_OUTER if nrows is not None and ri==nrows-1 else TABLE_INNER
+    return (left,right,top,bottom,TABLE_HEAD_FILL if ri==0 else None)
 
 def load_template(template):
     with zipfile.ZipFile(template) as z: parts={i.filename:z.read(i.filename) for i in z.infolist()}
@@ -249,8 +251,8 @@ def build(data, target, base=None):
         left,right,top,bottom,fill=spec;i=str(max(int(x.get('id')) for x in fills)+1)
         el=E.SubElement(fills,q('hh:borderFill'),id=i,threeD='0',shadow='0',centerLine='NONE',breakCellSeparateLine='0')
         for tag in ('slash','backSlash'):E.SubElement(el,q('hh:'+tag),type='NONE',Crooked='0',isCounter='0')
-        for tag,(kind,width) in zip(('leftBorder','rightBorder','topBorder','bottomBorder'),(left,right,top,bottom)):
-            E.SubElement(el,q('hh:'+tag),type=kind,width=width,color=TABLE_LINE)
+        for tag,(kind,width,color) in zip(('leftBorder','rightBorder','topBorder','bottomBorder'),(left,right,top,bottom)):
+            E.SubElement(el,q('hh:'+tag),type=kind,width=width,color=color)
         E.SubElement(el,q('hh:diagonal'),type='SOLID',width='0.12 mm',color='#000000')
         if fill:
             brush=E.SubElement(el,q('hc:fillBrush'));E.SubElement(brush,q('hc:winBrush'),faceColor=fill,hatchColor='#000000',alpha='0')
