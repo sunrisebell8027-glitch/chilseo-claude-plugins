@@ -179,16 +179,21 @@ def heading_title(text):
     """'1. 근거' · 'Ⅰ 근거' · '근거' → '근거'. 번호는 상자가 차례대로 단다."""
     return HEAD_NUMBER.sub('',text,count=1).strip() or text.strip()
 
-# Body-table style from a teacher's own Hangul revision: blue lines,
-# tinted header row with a double bottom rule, thicker outer side lines.
-TABLE_LINE='#6182D6'; TABLE_HEAD_FILL='#DFE6F7'
+# Body-table style: achromatic, to match the gray section-title box.
+# One template for every body table — each cell gets all four sides.
+TABLE_HEAD_FILL='#E7E7E7'                      # 머리행 바탕 — 연회색
+TABLE_OUTER=('SOLID','0.4 mm','#000000')       # 표 바깥 네 면
+TABLE_HEAD_RULE=('DOUBLE_SLIM','0.5 mm','#000000')  # 머리행 아래
+TABLE_INNER=('SOLID','0.12 mm','#808080')      # 안쪽 선
 ALIGN={'center':'CENTER','justify':'JUSTIFY','left':'LEFT','right':'RIGHT'}
-def cell_border(ri,ci,ncols):
-    """Return (left, right, top, bottom, fill) for a cell by its position."""
-    if ri==0:return (('SOLID','0.15 mm'),('SOLID','0.15 mm'),('SOLID','0.1 mm'),('DOUBLE_SLIM','0.5 mm'),TABLE_HEAD_FILL)
-    left=('SOLID','0.15 mm' if ci==0 else '0.12 mm');right=('SOLID','0.15 mm' if ci==ncols-1 else '0.12 mm')
-    top=('DOUBLE_SLIM','0.5 mm') if ri==1 else ('SOLID','0.12 mm')
-    return (left,right,top,('SOLID','0.12 mm'),None)
+def cell_border(ri,ci,ncols,nrows=None):
+    """Return (left, right, top, bottom, fill) for a cell by its position.
+    Each side is (type, width, color). nrows=None: the last row is unknown."""
+    left=TABLE_OUTER if ci==0 else TABLE_INNER
+    right=TABLE_OUTER if ci==ncols-1 else TABLE_INNER
+    top=TABLE_OUTER if ri==0 else TABLE_HEAD_RULE if ri==1 else TABLE_INNER
+    bottom=TABLE_HEAD_RULE if ri==0 else TABLE_OUTER if nrows is not None and ri==nrows-1 else TABLE_INNER
+    return (left,right,top,bottom,TABLE_HEAD_FILL if ri==0 else None)
 
 def load_template(template):
     with zipfile.ZipFile(template) as z: parts={i.filename:z.read(i.filename) for i in z.infolist()}
@@ -237,8 +242,8 @@ def build(data, target, base=None):
         left,right,top,bottom,fill=spec;i=str(max(int(x.get('id')) for x in fills)+1)
         el=E.SubElement(fills,q('hh:borderFill'),id=i,threeD='0',shadow='0',centerLine='NONE',breakCellSeparateLine='0')
         for tag in ('slash','backSlash'):E.SubElement(el,q('hh:'+tag),type='NONE',Crooked='0',isCounter='0')
-        for tag,(kind,width) in zip(('leftBorder','rightBorder','topBorder','bottomBorder'),(left,right,top,bottom)):
-            E.SubElement(el,q('hh:'+tag),type=kind,width=width,color=TABLE_LINE)
+        for tag,(kind,width,color) in zip(('leftBorder','rightBorder','topBorder','bottomBorder'),(left,right,top,bottom)):
+            E.SubElement(el,q('hh:'+tag),type=kind,width=width,color=color)
         E.SubElement(el,q('hh:diagonal'),type='SOLID',width='0.12 mm',color='#000000')
         if fill:
             brush=E.SubElement(el,q('hc:fillBrush'));E.SubElement(brush,q('hc:winBrush'),faceColor=fill,hatchColor='#000000',alpha='0')
@@ -277,7 +282,7 @@ def build(data, target, base=None):
             totalheight+=height
             for ci,(value,width) in enumerate(zip(values,widths)):
                 cell=copy.deepcopy(headercell if ri==0 else bodycell);cell.set('header','1' if ri==0 else '0')
-                cell.set('borderFillIDRef',border_fill(cell_border(ri,ci,len(widths))))
+                cell.set('borderFillIDRef',border_fill(cell_border(ri,ci,len(widths),len(block['rows']))))
                 sub=cell.find('hp:subList',NS);sub.set('vertAlign','CENTER')
                 for child in list(sub):sub.remove(child)
                 for line in str(value).split('\n'):sub.append(ptext(line,'cellhead' if ri==0 else 'cell',cell=True,align='CENTER' if ri==0 else align[ci]))
