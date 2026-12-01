@@ -95,11 +95,20 @@ class BuildTests(unittest.TestCase):
     for t in root.findall('.//hp:tbl',build.NS):
      self.assertEqual(len(t.findall('hp:tr',build.NS)),int(t.get('rowCnt')))
  def test_cell_border_by_position(self):
-  head=build.cell_border(0,1,4);first=build.cell_border(1,0,4);mid=build.cell_border(2,1,4);last=build.cell_border(3,3,4)
-  self.assertEqual(head,(('SOLID','0.15 mm'),('SOLID','0.15 mm'),('SOLID','0.1 mm'),('DOUBLE_SLIM','0.5 mm'),'#DFE6F7'))
-  self.assertEqual(first[:4],(('SOLID','0.15 mm'),('SOLID','0.12 mm'),('DOUBLE_SLIM','0.5 mm'),('SOLID','0.12 mm')))
-  self.assertEqual(mid[:4],(('SOLID','0.12 mm'),)*4);self.assertIsNone(mid[4])
-  self.assertEqual(last[:3],(('SOLID','0.12 mm'),('SOLID','0.15 mm'),('SOLID','0.12 mm')))
+  O=('SOLID','0.4 mm','#000000');D=('DOUBLE_SLIM','0.5 mm','#000000');I=('SOLID','0.12 mm','#808080')
+  head=build.cell_border(0,1,4,5);first=build.cell_border(1,0,4,5);mid=build.cell_border(2,1,4,5);last=build.cell_border(4,3,4,5)
+  self.assertEqual(head,(I,I,O,D,'#E7E7E7'))
+  self.assertEqual(first,(O,I,D,I,None))
+  self.assertEqual(mid,(I,I,I,I,None))
+  self.assertEqual(last,(I,O,I,O,None))
+  # 한 줄짜리 머리행만 있는 표도 바깥은 검정이다
+  self.assertEqual(build.cell_border(0,0,1,1),(O,O,O,D,'#E7E7E7'))
+ def test_table_lines_are_achromatic(self):
+  for ri in range(4):
+   for ci in range(3):
+    for side in build.cell_border(ri,ci,3,4)[:4]:
+     r,g,b=(int(side[2][i:i+2],16) for i in (1,3,5));self.assertTrue(r==g==b,side)
+  fill=build.TABLE_HEAD_FILL;self.assertTrue(fill[1:3]==fill[3:5]==fill[5:7],fill)
  def test_table_style_in_output(self):
   with tempfile.TemporaryDirectory() as tmp:
    out=Path(tmp)/'표양식.hwpx';self.assertFalse(build.build(self.data,out)['blocked'])
@@ -112,16 +121,19 @@ class BuildTests(unittest.TestCase):
   # 본문 표만 센다 — 절 제목 상자(1행 2칸)와 머리말 제목 상자는 뺀다
   tables=[t for t in root.findall('.//hp:tbl',ns)[1:] if not (t.get('rowCnt')=='1' and t.get('colCnt')=='2')]
   self.assertEqual(len(tables),2)
+  O=('SOLID','0.4 mm','#000000');D=('DOUBLE_SLIM','0.5 mm','#000000');I=('SOLID','0.12 mm','#808080')
   for t in tables:
-   rows=[r.findall('hp:tc',ns) for r in t.findall('hp:tr',ns)];n=len(rows[0])
+   rows=[r.findall('hp:tc',ns) for r in t.findall('hp:tr',ns)];n=len(rows[0]);m=len(rows)
    for tc in rows[0]:
-    self.assertEqual(fills[tc.get('borderFillIDRef')].find('.//hc:winBrush',ns).get('faceColor'),'#DFE6F7')
-    self.assertEqual(side(tc,'bottomBorder'),('DOUBLE_SLIM','0.5 mm','#6182D6'))
+    self.assertEqual(fills[tc.get('borderFillIDRef')].find('.//hc:winBrush',ns).get('faceColor'),'#E7E7E7')
+    self.assertEqual(side(tc,'topBorder'),O)
+    self.assertEqual(side(tc,'bottomBorder'),D)
    for ri,row in enumerate(rows[1:],1):
     for ci,tc in enumerate(row):
-     self.assertEqual(side(tc,'topBorder')[:2],('DOUBLE_SLIM','0.5 mm') if ri==1 else ('SOLID','0.12 mm'))
-     self.assertEqual(side(tc,'leftBorder')[1],'0.15 mm' if ci==0 else '0.12 mm')
-     self.assertEqual(side(tc,'rightBorder')[1],'0.15 mm' if ci==n-1 else '0.12 mm')
+     self.assertEqual(side(tc,'topBorder'),D if ri==1 else I)
+     self.assertEqual(side(tc,'bottomBorder'),O if ri==m-1 else I)
+     self.assertEqual(side(tc,'leftBorder'),O if ci==0 else I)
+     self.assertEqual(side(tc,'rightBorder'),O if ci==n-1 else I)
      self.assertIsNone(fills[tc.get('borderFillIDRef')].find('.//hc:winBrush',ns))
   schedule=next(t for t in tables if t.find('.//hp:t',ns).text=='시간')
   body=schedule.findall('hp:tr',ns)[1].findall('hp:tc',ns)
