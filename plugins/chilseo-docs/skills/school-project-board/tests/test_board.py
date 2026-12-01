@@ -485,6 +485,23 @@ class BoardTest(unittest.TestCase):
         self.assertIn('할 것 3개 가운데 0개를 마쳤어요', page['paper'])
 
     @unittest.skipUnless(shutil.which('node'), 'node가 없어요')
+    def test_draft_paper_also_shows_attached_materials(self):
+        data = copy.deepcopy(SAMPLE)
+        buy2 = next(d for d in data['docs'] if d['id'] == 'buy2')
+        page = render_page(data)  # 자료가 없으면 기안문만 보인다
+        self.assertIn('본문 복사하기', page['paper'])
+        self.assertNotIn('자료 열기', page['paper'])
+        buy2.update(note='한글 파일: 결과/품의.hwpx', links=[{'label': '견적서', 'url': 'https://example.com/a'}],
+                    checklist=[{'text': '견적 받기', 'done': True}, '결재 올리기'])
+        page = render_page(data)  # 기안문 아래에 메모 · 링크 · 할 것이 이어진다
+        paper = page['paper']
+        self.assertIn('본문 복사하기', paper)
+        for word in ('한글 파일: 결과/품의.hwpx', '자료 열기', '견적서', '할 것 2개 가운데 1개를 마쳤어요'):
+            self.assertIn(word, paper)
+        self.assertLess(paper.index('본문 복사하기'), paper.index('자료 열기'))
+        self.assertNotIn('기안문을 보드에 넣으면', paper)
+
+    @unittest.skipUnless(shutil.which('node'), 'node가 없어요')
     def test_task_item_without_materials_offers_a_request(self):
         data = copy.deepcopy(TASK)
         for d in data['docs']:

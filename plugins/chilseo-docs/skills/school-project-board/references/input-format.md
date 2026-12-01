@@ -58,7 +58,7 @@
 | `doc_no` | | 문서번호(결재 문서). `done`이면 있어야 한다(없으면 확인 표시). 넣으면 결재 문서 기능이 켜진다 |
 | `need` | | 길잡이 문서 id: `plan` · `newmoney` · `safety` · `letter` · `buy` · `report` |
 | `phase` | | `need`가 없는 문서의 단계: `prep` · `notice` · `run` · `close`(없으면 `run`). 길잡이 없는 보드에서 `group` 대신 쓰면 준비·안내·진행·마무리로 묶는다 |
-| `draft` | | 기안문. `school-gongmun-draft`의 입력과 같은 형식(`receiver`, `via`, `written`, `related`, `lead`, `items`, `attachments`) |
+| `draft` | | 기안문. `school-gongmun-draft`의 입력과 같은 형식(`receiver`, `via`, `written`, `related`, `lead`, `items`, `attachments`). 문서를 누르면 기안문이 바로 보이고 제목·본문을 복사할 수 있다. 기안문 제목은 이 문서의 `title`을 그대로 쓰므로 판 번호 같은 말은 `note`에 적는다. `note`·`links`·`checklist`·`images`는 기안문 아래에 이어서 보인다 |
 
 ### 상태
 

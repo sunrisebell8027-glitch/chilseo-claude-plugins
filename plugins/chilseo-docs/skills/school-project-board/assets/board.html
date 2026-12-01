@@ -316,7 +316,7 @@ dialog.viewer img { display: block; width: 100%; min-width: 560px; height: auto;
 .ticks li.done .box { background: var(--ok-bg); color: var(--ok); box-shadow: none; }
 .ticks li.done > span:last-child { color: var(--ink-soft); }
 
-/* 기안문 종이: 머리(종류·상태, 제목) → 수신 → 본문(명조, 번호는 내어쓰기) → 복사 버튼 → 기안문 검사 */
+/* 기안문 종이: 머리(종류·상태, 제목) → 수신 → 본문(명조, 번호는 내어쓰기) → 복사 버튼 → 기안문 검사 → 붙인 자료 */
 .paper-head { display: grid; gap: 4px; }
 .paper-head .k { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: .8125rem; font-weight: 600; color: var(--ink-soft); }
 .close { all: unset; cursor: pointer; display: none; align-items: center; gap: 4px; min-height: 44px; margin: -12px -8px -12px auto; padding: 0 8px;
@@ -357,6 +357,7 @@ dialog.viewer img { display: block; width: 100%; min-width: 560px; height: auto;
 .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .toast { margin: 0; min-height: 1.4em; font-size: .8125rem; color: var(--ok); font-weight: 600; }
 .paper-checks { border-top: 1px solid var(--line); padding-top: 12px; }
+.paper-stuff { display: grid; gap: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
 .note { margin: 0; font-size: .875rem; color: var(--ink-soft); }
 .receipt { display: grid; gap: 6px; padding-top: 12px; border-top: 1px dashed var(--line); font-size: .8125rem; }
 .receipt li { display: flex; justify-content: space-between; gap: 12px; }
@@ -855,12 +856,37 @@ function drawDraft(d) {
   box.appendChild(sm);
   const ul = make('ul', null, 'checks'); open.concat(g.checks.filter(c => c.status === 'ok')).forEach(c => ul.appendChild(checkItem(c))); box.appendChild(ul);
   paper.appendChild(box);
+  // 기안문이 있어도 그 문서에 붙인 자료(한글 파일 위치, 링크, 할 것)는 아래에 이어서 보여 준다
+  if (d.note || d.images.length || d.links.length || d.checklist.length) {
+    const stuff = make('div', null, 'paper-stuff');
+    drawStuff(d, stuff);
+    paper.appendChild(stuff);
+  }
 }
 
 // 기안문이 없는 문서·할 일: 붙인 자료(메모 → 그림 → 링크 → 체크리스트)와 쓴 돈. 자료가 없으면 무엇을 하면 되는지 알려 준다
 function drawInfo(e) {
   const d = e.d;
   if (e.j) paper.appendChild(make('p', e.j.why, 'why'));
+  drawStuff(d, paper);
+  const lines = B.ledger.flatMap(r => r.spend.filter(s => s.doc === d.id));
+  if (lines.length) {
+    const ul = make('ul', null, 'receipt');
+    lines.forEach(s => { const li = document.createElement('li'); li.appendChild(make('span', s.name)); li.appendChild(make('span', won(s.amount))); ul.appendChild(li); });
+    paper.appendChild(ul);
+  }
+  if (OFFICE) {
+    paper.appendChild(make('p', d.status === 'done' ? '결재를 마친 문서예요. 본문은 에듀파인에서 볼 수 있어요.'
+      : d.status === 'todo' ? '아직 기안문을 쓰지 않았어요. 쓰면 여기에서 바로 볼 수 있어요.' : '기안문을 보드에 넣으면 여기에서 바로 볼 수 있어요.', 'note'));
+  } else if (!d.note && !d.images.length && !d.links.length && !d.checklist.length) {
+    paper.appendChild(make('p', '자료를 붙이면 여기에서 바로 열 수 있어요. 아래 문구를 Claude에게 보내면 찾아 붙이거나 만들어 드려요.', 'note'));
+    askBox(d.ask);
+  }
+}
+
+// 붙인 자료: 메모 → 미리보기 그림 → 링크 → 체크리스트. 기안문이 있는 문서는 기안문 아래에, 없는 문서는 종이 맨 위에 놓는다
+function drawStuff(d, into) {
+  const paper = into;
   if (d.note) paper.appendChild(make('p', d.note, 'memo'));
   if (d.images.length) paper.appendChild(shots(d.images));
   if (d.links.length) {
@@ -888,19 +914,6 @@ function drawInfo(e) {
       ul.appendChild(li);
     });
     sec.appendChild(ul); paper.appendChild(sec);
-  }
-  const lines = B.ledger.flatMap(r => r.spend.filter(s => s.doc === d.id));
-  if (lines.length) {
-    const ul = make('ul', null, 'receipt');
-    lines.forEach(s => { const li = document.createElement('li'); li.appendChild(make('span', s.name)); li.appendChild(make('span', won(s.amount))); ul.appendChild(li); });
-    paper.appendChild(ul);
-  }
-  if (OFFICE) {
-    paper.appendChild(make('p', d.status === 'done' ? '결재를 마친 문서예요. 본문은 에듀파인에서 볼 수 있어요.'
-      : d.status === 'todo' ? '아직 기안문을 쓰지 않았어요. 쓰면 여기에서 바로 볼 수 있어요.' : '기안문을 보드에 넣으면 여기에서 바로 볼 수 있어요.', 'note'));
-  } else if (!d.note && !d.images.length && !d.links.length && !d.checklist.length) {
-    paper.appendChild(make('p', '자료를 붙이면 여기에서 바로 열 수 있어요. 아래 문구를 Claude에게 보내면 찾아 붙이거나 만들어 드려요.', 'note'));
-    askBox(d.ask);
   }
 }
 
