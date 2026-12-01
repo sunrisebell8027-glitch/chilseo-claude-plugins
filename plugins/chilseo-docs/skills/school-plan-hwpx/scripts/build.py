@@ -185,11 +185,11 @@ TABLE_HEAD_FILL='#E7E7E7'                      # 머리행 바탕 — 연회색
 TABLE_OUTER=('SOLID','0.4 mm','#000000')       # 표 바깥 네 면
 TABLE_HEAD_RULE=('DOUBLE_SLIM','0.5 mm','#000000')  # 머리행 아래
 TABLE_INNER=('SOLID','0.12 mm','#808080')      # 안쪽 선
+# 칸 안 여백(HWPUNIT, 1mm≈283) — 한/글 기본값. 좌우 0.5mm면 글이 선에 붙어 빽빽하다.
+TABLE_CELL_MARGIN={'left':510,'right':510,'top':141,'bottom':141}  # 좌우 1.8mm, 위아래 0.5mm
 ALIGN={'center':'CENTER','justify':'JUSTIFY','left':'LEFT','right':'RIGHT'}
 # Wrapped "가. …" lines start under the text, not under the marker (내어쓰기 16 pt).
 HANG_INDENT='-1600'
-# Cell padding 1 mm on every side (283 HWPUNIT), set by the teacher on 2026-11-12.
-CELL_MARGIN='283'
 HANG_MARK=re.compile(r'^(?:[가-하]\.|\d+\)|\(\d+\)|[가-하]\))\s')
 def cell_border(ri,ci,ncols,nrows=None):
     """Return (left, right, top, bottom, fill) for a cell by its position.
@@ -296,14 +296,16 @@ def build(data, target, base=None):
                 sub=cell.find('hp:subList',NS);sub.set('vertAlign','CENTER')
                 for child in list(sub):sub.remove(child)
                 for line in str(value).split('\n'):sub.append(ptext(line,'cellhead' if ri==0 else 'cell',cell=True,align='CENTER' if ri==0 else align[ci]))
-                cell.find('hp:cellMargin',NS).attrib.update({k:CELL_MARGIN for k in ('left','right','top','bottom')})
+                # hasMargin="1"이어야 한/글이 표 기본값(inMargin) 대신 칸 여백을 쓴다
+                cell.set('hasMargin','1')
+                cell.find('hp:cellMargin',NS).attrib.update({k:str(v) for k,v in TABLE_CELL_MARGIN.items()})
                 cell.find('hp:cellAddr',NS).attrib.update({'colAddr':str(ci),'rowAddr':str(ri)})
                 cell.find('hp:cellSpan',NS).attrib.update({'colSpan':'1','rowSpan':'1'})
                 cell.find('hp:cellSz',NS).attrib.update({'width':str(width),'height':str(height)})
                 row.append(cell)
         t.find('hp:sz',NS).attrib.update({'width':str(fullwidth),'height':str(totalheight)})
-        inner=t.find('hp:inMargin',NS)
-        if inner is not None:inner.attrib.update({k:CELL_MARGIN for k in ('left','right','top','bottom')})
+        inm=t.find('hp:inMargin',NS)
+        if inm is not None:inm.attrib.update({k:str(v) for k,v in TABLE_CELL_MARGIN.items()})
         return p
     # ---- 근거형 절 제목 상자 ----
     def font_ids(face):

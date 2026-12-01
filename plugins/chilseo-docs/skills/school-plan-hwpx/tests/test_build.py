@@ -103,6 +103,19 @@ class BuildTests(unittest.TestCase):
   self.assertEqual(last,(I,O,I,O,None))
   # 한 줄짜리 머리행만 있는 표도 바깥은 검정이다
   self.assertEqual(build.cell_border(0,0,1,1),(O,O,O,D,'#E7E7E7'))
+ def test_body_cells_have_room_inside(self):
+  # 칸 안 여백: 좌우 1.8mm(510), 위아래 0.5mm(141). hasMargin=1이어야 한/글이 칸 값을 쓴다
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/'여백.hwpx';self.assertFalse(build.build(self.data,out)['blocked'])
+   with zipfile.ZipFile(out) as z:root=E.fromstring(z.read('Contents/section0.xml'))
+  want={'left':'510','right':'510','top':'141','bottom':'141'}
+  tables=[t for t in root.findall('.//hp:tbl',build.NS)[1:] if not (t.get('rowCnt')=='1' and t.get('colCnt')=='2')]
+  self.assertEqual(len(tables),2)
+  for t in tables:
+   self.assertEqual(dict(t.find('hp:inMargin',build.NS).attrib),want)
+   for tc in t.iter(build.q('hp:tc')):
+    self.assertEqual(tc.get('hasMargin'),'1')
+    self.assertEqual(dict(tc.find('hp:cellMargin',build.NS).attrib),want)
  def test_table_lines_are_achromatic(self):
   for ri in range(4):
    for ci in range(3):
@@ -166,8 +179,8 @@ class BuildTests(unittest.TestCase):
      self.assertEqual(side(tc,'rightBorder'),O if ci==n-1 else I)
      self.assertIsNone(fills[tc.get('borderFillIDRef')].find('.//hc:winBrush',ns))
   for t in tables:
-   self.assertEqual(dict(t.find('hp:inMargin',ns).attrib),{k:build.CELL_MARGIN for k in ('left','right','top','bottom')})
-   for tc in t.findall('.//hp:tc',ns):self.assertEqual(tc.find('hp:cellMargin',ns).get('left'),build.CELL_MARGIN)
+   self.assertEqual(dict(t.find('hp:inMargin',ns).attrib),{k:str(v) for k,v in build.TABLE_CELL_MARGIN.items()})
+   for tc in t.findall('.//hp:tc',ns):self.assertEqual(dict(tc.find('hp:cellMargin',ns).attrib),{k:str(v) for k,v in build.TABLE_CELL_MARGIN.items()})
   schedule=next(t for t in tables if t.find('.//hp:t',ns).text=='시간')
   body=schedule.findall('hp:tr',ns)[1].findall('hp:tc',ns)
   self.assertEqual([aligns[tc.find('.//hp:p',ns).get('paraPrIDRef')] for tc in body],['CENTER','CENTER','JUSTIFY','JUSTIFY'])
