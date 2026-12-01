@@ -188,6 +188,9 @@ TABLE_INNER=('SOLID','0.12 mm','#808080')      # 안쪽 선
 # 칸 안 여백(HWPUNIT, 1mm≈283) — 한/글 기본값. 좌우 0.5mm면 글이 선에 붙어 빽빽하다.
 TABLE_CELL_MARGIN={'left':510,'right':510,'top':141,'bottom':141}  # 좌우 1.8mm, 위아래 0.5mm
 ALIGN={'center':'CENTER','justify':'JUSTIFY','left':'LEFT','right':'RIGHT'}
+# Wrapped "가. …" lines start under the text, not under the marker (내어쓰기 16 pt).
+HANG_INDENT='-1600'
+HANG_MARK=re.compile(r'^(?:[가-하]\.|\d+\)|\(\d+\)|[가-하]\))\s')
 def cell_border(ri,ci,ncols,nrows=None):
     """Return (left, right, top, bottom, fill) for a cell by its position.
     Each side is (type, width, color). nrows=None: the last row is unknown."""
@@ -234,6 +237,10 @@ def build(data, target, base=None):
         if br is not None:br.set('keepWithNext','1' if heading else '0');br.set('keepLines','0')
         paras.append(el);paras.set('itemCnt',str(len(paras)));return i
     pst={k:para_style(center=(k=='cell'),heading=(k=='heading')) for k in ['heading','text','cell']}
+    pst['hang']=para_style()
+    for margin in paras.find(f"hh:paraPr[@id='{pst['hang']}']",NS).findall('.//hh:margin',NS):
+        for child in margin:
+            if E.QName(child).localname=='intent':child.set('value',HANG_INDENT)
     # Table cells: line spacing 130% with a per-column horizontal alignment.
     cellpst={'CENTER':pst['cell']}
     for a in ('JUSTIFY','LEFT','RIGHT'):
@@ -256,7 +263,8 @@ def build(data, target, base=None):
         counter+=1;return str(counter)
     def ptext(text,kind='text',pagebreak=False,cell=False,align='CENTER'):
         p=copy.deepcopy(para_template)
-        p.set('id',pid());p.set('pageBreak','1' if pagebreak else '0');p.set('paraPrIDRef',cellpst[align] if cell else pst['heading' if kind=='heading' else 'text'])
+        style='heading' if kind=='heading' else ('hang' if kind=='text' and HANG_MARK.match(text) else 'text')
+        p.set('id',pid());p.set('pageBreak','1' if pagebreak else '0');p.set('paraPrIDRef',cellpst[align] if cell else pst[style])
         for child in list(p):p.remove(child)
         run=E.SubElement(p,q('hp:run'),charPrIDRef=chars[kind])
         E.SubElement(run,q('hp:t')).text=text
@@ -371,6 +379,9 @@ def build(data, target, base=None):
     sections=0
     for pi,page in enumerate(data['pages']):
         for bi,block in enumerate(page):
+            # One empty line before each big number (after the first) and before 붙임.
+            if bi>0 and (block['kind']=='heading' or (block['kind']=='text' and block['text'].startswith('붙임'))):
+                sec.append(ptext('','text'))
             if block['kind']=='table':
                 p=table(block)
                 if pi>0 and bi==0:p.set('pageBreak','1')

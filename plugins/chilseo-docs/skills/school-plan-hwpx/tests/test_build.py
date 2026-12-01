@@ -1,4 +1,4 @@
-import copy,json,subprocess,sys,tempfile,unittest,zipfile
+import copy,json,re,subprocess,sys,tempfile,unittest,zipfile
 from pathlib import Path
 from lxml import etree as E
 R=Path(__file__).resolve().parents[1]
@@ -122,6 +122,36 @@ class BuildTests(unittest.TestCase):
     for side in build.cell_border(ri,ci,3,4)[:4]:
      r,g,b=(int(side[2][i:i+2],16) for i in (1,3,5));self.assertTrue(r==g==b,side)
   fill=build.TABLE_HEAD_FILL;self.assertTrue(fill[1:3]==fill[3:5]==fill[5:7],fill)
+ def test_blank_line_before_heading_and_hanging_indent(self):
+  # 글 한 줄 제목("1. 근거")일 때의 빈 줄 규칙. 제목 상자(기본)는 아래 시험이 본다.
+  data=copy.deepcopy(self.data);data['section_style']='line'
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/'빈줄.hwpx';build.build(data,out)
+   with zipfile.ZipFile(out) as z:head=E.fromstring(z.read('Contents/header.xml'));root=E.fromstring(z.read('Contents/section0.xml'))
+  ns=dict(build.NS,hc='http://www.hancom.co.kr/hwpml/2011/core')
+  intent={p.get('id'):p.find('.//hh:margin/hc:intent',ns).get('value') for p in head.find('.//hh:paraProperties',ns)}
+  body=[p for p in root.findall('hp:p',ns)][3:]
+  text=lambda p:''.join(p.xpath('./hp:run/hp:t//text()',namespaces=ns))
+  heads=[i for i,b in enumerate(body) if re.match(r'^\d+\. ',text(b))]
+  self.assertGreater(len(heads),1)
+  for i in heads[1:]:
+   if body[i].get('pageBreak')=='1':continue
+   self.assertEqual(text(body[i-1]),'',text(body[i]))
+  marks=[p for p in body if re.match(r'^[가-하]\. ',text(p))]
+  self.assertTrue(marks)
+  for p in marks:self.assertEqual(intent[p.get('paraPrIDRef')],build.HANG_INDENT)
+ def test_blank_line_before_section_box(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/'상자빈줄.hwpx';build.build(copy.deepcopy(self.data),out)
+   with zipfile.ZipFile(out) as z:root=E.fromstring(z.read('Contents/section0.xml'))
+  ns=build.NS
+  body=[p for p in root.findall('hp:p',ns)][3:]
+  text=lambda p:''.join(p.xpath('./hp:run/hp:t//text()',namespaces=ns))
+  boxes=[i for i,b in enumerate(body) if b.find('.//hp:tbl',ns) is not None and b.find('.//hp:tbl',ns).get('rowCnt')=='1' and b.find('.//hp:tbl',ns).get('colCnt')=='2']
+  self.assertGreater(len(boxes),1)
+  for i in boxes[1:]:
+   if body[i].get('pageBreak')=='1':continue
+   self.assertEqual(text(body[i-1]),'');self.assertIsNone(body[i-1].find('.//hp:tbl',ns))
  def test_table_style_in_output(self):
   with tempfile.TemporaryDirectory() as tmp:
    out=Path(tmp)/'표양식.hwpx';self.assertFalse(build.build(self.data,out)['blocked'])
@@ -148,6 +178,9 @@ class BuildTests(unittest.TestCase):
      self.assertEqual(side(tc,'leftBorder'),O if ci==0 else I)
      self.assertEqual(side(tc,'rightBorder'),O if ci==n-1 else I)
      self.assertIsNone(fills[tc.get('borderFillIDRef')].find('.//hc:winBrush',ns))
+  for t in tables:
+   self.assertEqual(dict(t.find('hp:inMargin',ns).attrib),{k:str(v) for k,v in build.TABLE_CELL_MARGIN.items()})
+   for tc in t.findall('.//hp:tc',ns):self.assertEqual(dict(tc.find('hp:cellMargin',ns).attrib),{k:str(v) for k,v in build.TABLE_CELL_MARGIN.items()})
   schedule=next(t for t in tables if t.find('.//hp:t',ns).text=='시간')
   body=schedule.findall('hp:tr',ns)[1].findall('hp:tc',ns)
   self.assertEqual([aligns[tc.find('.//hp:p',ns).get('paraPrIDRef')] for tc in body],['CENTER','CENTER','JUSTIFY','JUSTIFY'])
