@@ -99,6 +99,12 @@ def validate(data, masthead_text=None):
                 if align is not None and (not isinstance(align,list) or len(align)!=len(widths) or any(a not in ALIGN for a in align)):
                     raise ValueError('Invalid table column alignment: 표의 align을 확인해 주세요')
             elif not isinstance(block.get('text'),str): raise ValueError('각 글 블록에 text를 입력해 주세요')
+    style=data.get('section_style','box')
+    if style not in SECTION_STYLES:
+        raise ValueError('section_style은 "box"(근거형 제목 상자) 또는 "line"(글 한 줄) 가운데 하나로 써 주세요')
+    headings=sum(1 for page in data['pages'] for block in page if block['kind']=='heading')
+    if style=='box' and headings>len(ROMAN):
+        raise ValueError(f'제목 상자는 절 {len(ROMAN)}개(Ⅰ~Ⅹ)까지 만들 수 있어요. 절을 줄이거나 section_style을 "line"으로 써 주세요')
     if data.get('school') and masthead_text is not None and data['school'] not in masthead_text:
         raise ValueError('School name not found in the template masthead')
     if data.get('event_date'):datetime.date.fromisoformat(data['event_date'])
@@ -154,6 +160,24 @@ def validate(data, masthead_text=None):
                 if align is not None and (len(align)!=len(widths) or any(a not in ALIGN for a in align)):
                     raise ValueError('Invalid table column alignment')
             elif block['kind'] not in ('heading','subheading','text','note'): raise ValueError('Unknown content block')
+
+# 절 제목 — 기본은 칠서초 근거형 양식의 제목 상자다: 짙은 회색 탭 안의 흰 로마숫자(Ⅰ)와
+# 회색 그러데이션 밑줄 위의 제목. 학교 계획서는 절 제목 자리가 두 갈래(로마숫자형은 표 안,
+# 아라비아형은 글 줄)인데, 선생님이 근거형을 기본으로 정했다. "line"은 예전의 14pt 글 한 줄.
+SECTION_STYLES=('box','line')
+ROMAN='ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ'
+HEAD_NUMBER=re.compile(r'^\s*(?:\d{1,2}\s*[.)]|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]\s*[.)]?)\s*')
+# 근거형 양식의 탭·밑줄 그림(칠서초 양식에 들어 있다). 그림 지문으로 알아본다 — 다른 학교
+# 양식에는 없으므로, 없으면 같은 모양을 단색 바탕과 굵은 밑줄로 그린다.
+BOX_TAB_SHA='b86bfff3f82fe6693b9d3551f2e9a0a9be4be37928a85a2d619d6dbddee534e3'
+BOX_RULE_SHA='a46d5034906d3673152c7cc03801488d6da2d1b5a3aade9ab522a289a56624bd'
+BOX_TAB_GRAY='#707070'
+BOX_WIDTHS=(3488,30548); BOX_HEIGHT=1982   # 근거형 양식의 칸 크기(HWPUNIT) 그대로
+BOX_NUMBER_FONT='HY수평선B'; BOX_TITLE_FONT='HY헤드라인M'
+
+def heading_title(text):
+    """'1. 근거' · 'Ⅰ 근거' · '근거' → '근거'. 번호는 상자가 차례대로 단다."""
+    return HEAD_NUMBER.sub('',text,count=1).strip() or text.strip()
 
 # Body-table style from a teacher's own Hangul revision: blue lines,
 # tinted header row with a double bottom rule, thicker outer side lines.
@@ -264,12 +288,84 @@ def build(data, target, base=None):
                 row.append(cell)
         t.find('hp:sz',NS).attrib.update({'width':str(fullwidth),'height':str(totalheight)})
         return p
+    # ---- 근거형 절 제목 상자 ----
+    def font_ids(face):
+        """글꼴 이름 → 언어별 id. 양식에 없으면 언어마다 덧붙인다."""
+        ids={}
+        for ff in head.iterfind('.//hh:fontface',NS):
+            fonts=ff.findall('hh:font',NS);hit=next((f for f in fonts if f.get('face')==face),None)
+            if hit is None:
+                hit=copy.deepcopy(fonts[0]);hit.set('id',str(len(fonts)));hit.set('face',face)
+                for sub in list(hit):hit.remove(sub)
+                ff.append(hit);ff.set('fontCnt',str(len(fonts)+1))
+            ids[ff.get('lang').lower()]=hit.get('id')
+        return ids
+    def box_char(size,bold,color,face):
+        i=char(size,bold);el=styles.find(f"hh:charPr[@id='{i}']",NS);el.set('textColor',color)
+        ref=el.find('hh:fontRef',NS)
+        if ref is not None:ref.attrib.update({k:v for k,v in font_ids(face).items() if k in ref.attrib})
+        return i
+    def image_fill_ids():
+        """양식에 든 근거형 탭·밑줄 그림의 binaryItem id. 둘 다 있어야 그림으로 그린다."""
+        manifest=E.fromstring(parts['Contents/content.hpf']);found={}
+        for item in manifest.iterfind('.//opf:item',NS):
+            href=item.get('href') or ''
+            if href in parts and href.startswith('BinData/'):
+                digest=hashlib.sha256(parts[href]).hexdigest()
+                if digest in (BOX_TAB_SHA,BOX_RULE_SHA):found[digest]=item.get('id')
+        return (found[BOX_TAB_SHA],found[BOX_RULE_SHA]) if len(found)==2 else None
+    def box_fill(image=None,solid=None,bottom=None):
+        i=str(max(int(x.get('id')) for x in fills)+1)
+        el=E.SubElement(fills,q('hh:borderFill'),id=i,threeD='0',shadow='0',centerLine='NONE',breakCellSeparateLine='0')
+        for tag in ('slash','backSlash'):E.SubElement(el,q('hh:'+tag),type='NONE',Crooked='0',isCounter='0')
+        for tag in ('leftBorder','rightBorder','topBorder','bottomBorder'):
+            kind,width,color=bottom if (tag=='bottomBorder' and bottom) else ('NONE','0.12 mm','#000000')
+            E.SubElement(el,q('hh:'+tag),type=kind,width=width,color=color)
+        E.SubElement(el,q('hh:diagonal'),type='SOLID',width='0.12 mm',color='#000000')
+        if image:
+            brush=E.SubElement(el,q('hc:fillBrush'));ib=E.SubElement(brush,q('hc:imgBrush'),mode='TOTAL')
+            E.SubElement(ib,q('hc:img'),binaryItemIDRef=image,bright='0',contrast='0',effect='REAL_PIC',alpha='0')
+        elif solid:
+            brush=E.SubElement(el,q('hc:fillBrush'));E.SubElement(brush,q('hc:winBrush'),faceColor=solid,hatchColor='#000000',alpha='0')
+        fills.set('itemCnt',str(len(fills)));return i
+    box={}
+    if data.get('section_style','box')=='box':
+        pics=image_fill_ids()
+        box['fills']=((box_fill(image=pics[0]),box_fill(image=pics[1])) if pics else
+                      (box_fill(solid=BOX_TAB_GRAY),box_fill(bottom=('SOLID','0.7 mm',BOX_TAB_GRAY))))
+        box['table_fill']=box_fill()
+        box['chars']=(box_char(15,True,'#FFFFFF',BOX_NUMBER_FONT),box_char(16,False,'#000000',BOX_TITLE_FONT))
+    def section_box(text,n,pagebreak=False):
+        p=copy.deepcopy(table_template);p.set('id',pid());p.set('paraPrIDRef',pst['heading'])
+        p.set('pageBreak','1' if pagebreak else '0')
+        t=p.find('.//hp:tbl',NS);t.set('id',pid());t.attrib.update({'rowCnt':'1','colCnt':'2','repeatHeader':'0','borderFillIDRef':box['table_fill']})
+        cell_tpl=copy.deepcopy(t.findall('hp:tr',NS)[1][1])
+        for row in t.findall('hp:tr',NS):t.remove(row)
+        row=E.SubElement(t,q('hp:tr'))
+        for ci,(value,width) in enumerate(zip((ROMAN[n-1],heading_title(text)),BOX_WIDTHS)):
+            cell=copy.deepcopy(cell_tpl);cell.set('header','0');cell.set('borderFillIDRef',box['fills'][ci])
+            sub=cell.find('hp:subList',NS);sub.set('vertAlign','CENTER')
+            for child in list(sub):sub.remove(child)
+            para=ptext(value,'text',cell=True,align='CENTER' if ci==0 else 'LEFT')
+            para.find('hp:run',NS).set('charPrIDRef',box['chars'][ci]);sub.append(para)
+            cell.find('hp:cellMargin',NS).attrib.update({k:'141' for k in ('left','right','top','bottom')})
+            cell.find('hp:cellAddr',NS).attrib.update({'colAddr':str(ci),'rowAddr':'0'})
+            cell.find('hp:cellSpan',NS).attrib.update({'colSpan':'1','rowSpan':'1'})
+            cell.find('hp:cellSz',NS).attrib.update({'width':str(width),'height':str(BOX_HEIGHT)})
+            row.append(cell)
+        t.find('hp:sz',NS).attrib.update({'width':str(sum(BOX_WIDTHS)),'height':str(BOX_HEIGHT)})
+        # 상자 아래 2mm — 근거형 양식의 바깥 여백
+        t.find('hp:outMargin',NS).attrib.update({'left':'0','right':'0','top':'0','bottom':'567'})
+        return p
+    sections=0
     for pi,page in enumerate(data['pages']):
         for bi,block in enumerate(page):
             if block['kind']=='table':
                 p=table(block)
                 if pi>0 and bi==0:p.set('pageBreak','1')
                 sec.append(p)
+            elif block['kind']=='heading' and box:
+                sections+=1;sec.append(section_box(block['text'],sections,pagebreak=pi>0 and bi==0))
             else:sec.append(ptext(block['text'],block['kind'],pagebreak=pi>0 and bi==0))
     # Remove stale line-layout caches and any extra section, including manifest entries.
     for el in sec.findall('.//hp:linesegarray',NS):el.getparent().remove(el)
