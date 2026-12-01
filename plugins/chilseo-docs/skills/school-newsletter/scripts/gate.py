@@ -98,11 +98,23 @@ class Finding:
     detail: str = ""
 
 
+def _table_map(d):
+    """표 목록. python-hwpx 7.0에서 `get_table_map()`이 `tables.map()`으로 바뀌었다.
+
+    요구 사항이 `>=6.6`이라 새로 까는 사람은 7.x를 받는다 — 예전 이름만 부르면
+    검사가 통째로 죽는다(실제로 그렇게 깨졌다). 두 판을 다 받는다.
+    """
+    tables = getattr(d, "tables", None)
+    if tables is not None and hasattr(tables, "map"):
+        return tables.map()
+    return d.get_table_map()
+
+
 def _load(path):
     from hwpx.document import HwpxDocument
     d = HwpxDocument.open(str(path))
     paras = [(p.text or "").strip() for p in d.paragraphs]
-    tabs = d.get_table_map()["tables"]
+    tabs = _table_map(d)["tables"]
     return d, paras, tabs
 
 
@@ -291,9 +303,12 @@ def check_concat(paras):
     return Finding("concat", True, True, "덧붙기 흔적 없음")
 
 
-def check_empty(paras, required=("제목",)):
+def check_empty(paras, required=("제목",), tabs=()):
+    # 절 제목이 근거형 제목 상자(1행 표) 안에 있으면 본문 단락에는 없다 — 표 칸도 본다.
+    # 안 보면 '근거'·'목적'이 멀쩡히 있는데 "필수 항목 누락"으로 막는다
+    titles = [c for t in tabs if t["rows"] == 1 for c in _cellgrid(t).values()]
     missing = [k for k in required
-               if not any(k in p for p in paras)] if required else []
+               if not any(k in p for p in list(paras) + titles)] if required else []
     blanks = sum(1 for p in paras if re.fullmatch(r"[\s·\-–]*", p or ""))
     if missing:
         return Finding("empty", False, True, f"필수 항목 누락: {', '.join(missing)}")
@@ -315,7 +330,7 @@ def run(path, days=None, required=None):
         check_attend(tabs, days),
         check_concat(paras),
         check_secnum(paras, tabs),
-        check_empty(paras, required or ()),
+        check_empty(paras, required or (), tabs),
     ]
     blocked = [f for f in fs if not f.ok and f.blocking]
     return fs, blocked

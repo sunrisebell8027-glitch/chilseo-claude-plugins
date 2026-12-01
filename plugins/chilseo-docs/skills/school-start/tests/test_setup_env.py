@@ -75,7 +75,7 @@ class SetupEnvTests(unittest.TestCase):
                  contextlib.redirect_stdout(output):
                 self.assertEqual(setup_env.run(["--home", str(home)]), 0)
             self.assertEqual(calls[0], [sys.executable, "-m", "venv", str(home / "venv")])
-            self.assertEqual(calls[1], [str(python), "-m", "pip", "install", "--disable-pip-version-check", "lxml>=5", "python-hwpx>=6.6"])
+            self.assertEqual(calls[1], [str(python), "-m", "pip", "install", "--disable-pip-version-check", "lxml>=5", "python-hwpx>=6.6,<8"])
             self.assertIn("→ 준비 끝", output.getvalue())
             self.assertFalse(home.exists())
 

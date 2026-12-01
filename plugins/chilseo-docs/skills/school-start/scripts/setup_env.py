@@ -101,7 +101,7 @@ def run(args=None):
                 else:
                     print(f'→ {sys.executable}에서 준비 폴더를 만들지 못했어요. Python을 다시 설치해 주세요. Windows에서는 설치할 때 "Add python.exe to PATH"를 선택해 주세요.')
                 return 1
-        result = subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "lxml>=5", "python-hwpx>=6.6"], capture_output=True, text=True)
+        result = subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "lxml>=5", "python-hwpx>=6.6,<8"], capture_output=True, text=True)
         if result.returncode:
             error = (result.stderr + result.stdout).lower()
             if "permission denied" in error or "access is denied" in error:

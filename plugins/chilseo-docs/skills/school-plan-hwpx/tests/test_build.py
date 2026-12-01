@@ -102,7 +102,8 @@ class BuildTests(unittest.TestCase):
   self.assertEqual(mid[:4],(('SOLID','0.12 mm'),)*4);self.assertIsNone(mid[4])
   self.assertEqual(last[:4],(('SOLID','0.12 mm'),('SOLID','0.4 mm'),('SOLID','0.12 mm'),('SOLID','0.4 mm')))
  def test_blank_line_before_heading_and_hanging_indent(self):
-  data=copy.deepcopy(self.data)
+  # 글 한 줄 제목("1. 근거")일 때의 빈 줄 규칙. 제목 상자(기본)는 아래 시험이 본다.
+  data=copy.deepcopy(self.data);data['section_style']='line'
   with tempfile.TemporaryDirectory() as tmp:
    out=Path(tmp)/'빈줄.hwpx';build.build(data,out)
    with zipfile.ZipFile(out) as z:head=E.fromstring(z.read('Contents/header.xml'));root=E.fromstring(z.read('Contents/section0.xml'))
@@ -118,6 +119,18 @@ class BuildTests(unittest.TestCase):
   marks=[p for p in body if re.match(r'^[가-하]\. ',text(p))]
   self.assertTrue(marks)
   for p in marks:self.assertEqual(intent[p.get('paraPrIDRef')],build.HANG_INDENT)
+ def test_blank_line_before_section_box(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/'상자빈줄.hwpx';build.build(copy.deepcopy(self.data),out)
+   with zipfile.ZipFile(out) as z:root=E.fromstring(z.read('Contents/section0.xml'))
+  ns=build.NS
+  body=[p for p in root.findall('hp:p',ns)][3:]
+  text=lambda p:''.join(p.xpath('./hp:run/hp:t//text()',namespaces=ns))
+  boxes=[i for i,b in enumerate(body) if b.find('.//hp:tbl',ns) is not None and b.find('.//hp:tbl',ns).get('rowCnt')=='1' and b.find('.//hp:tbl',ns).get('colCnt')=='2']
+  self.assertGreater(len(boxes),1)
+  for i in boxes[1:]:
+   if body[i].get('pageBreak')=='1':continue
+   self.assertEqual(text(body[i-1]),'');self.assertIsNone(body[i-1].find('.//hp:tbl',ns))
  def test_table_style_in_output(self):
   with tempfile.TemporaryDirectory() as tmp:
    out=Path(tmp)/'표양식.hwpx';self.assertFalse(build.build(self.data,out)['blocked'])
@@ -127,7 +140,8 @@ class BuildTests(unittest.TestCase):
   self.assertEqual(int(head.find('.//hh:borderFills',ns).get('itemCnt')),len(fills))
   aligns={p.get('id'):p.find('hh:align',ns).get('horizontal') for p in head.find('.//hh:paraProperties',ns)}
   side=lambda tc,k:(lambda b:(b.get('type'),b.get('width'),b.get('color')))(fills[tc.get('borderFillIDRef')].find('hh:'+k,ns))
-  tables=root.findall('.//hp:tbl',ns)[1:]
+  # 본문 표만 센다 — 절 제목 상자(1행 2칸)와 머리말 제목 상자는 뺀다
+  tables=[t for t in root.findall('.//hp:tbl',ns)[1:] if not (t.get('rowCnt')=='1' and t.get('colCnt')=='2')]
   self.assertEqual(len(tables),2)
   for t in tables:
    rows=[r.findall('hp:tc',ns) for r in t.findall('hp:tr',ns)];n=len(rows[0])
@@ -200,4 +214,68 @@ class BuildTests(unittest.TestCase):
    with zipfile.ZipFile(out) as z:root=E.fromstring(z.read('Contents/section0.xml'))
    table=next(p for p in root.findall('hp:p',build.NS) if '산출 내역' in ''.join(p.itertext()))
    self.assertEqual(table.get('pageBreak'),'1')
+
+class SectionBoxTests(unittest.TestCase):
+ """절 제목은 기본으로 칠서초 근거형 제목 상자(회색 탭 Ⅰ │ 밑줄 위 제목)다."""
+ def setUp(self):self.data=json.loads(EXAMPLE.read_text())
+ def boxes(self,out):
+  with zipfile.ZipFile(out) as z:
+   sec=E.fromstring(z.read('Contents/section0.xml'));head=E.fromstring(z.read('Contents/header.xml'))
+  found=[]
+  for t in sec.iter(build.q('hp:tbl')):
+   if t.get('rowCnt')=='1' and t.get('colCnt')=='2':
+    cells=t.findall('.//hp:tc',build.NS)
+    found.append(([''.join(c.itertext()).strip() for c in cells],cells))
+  return found,head
+ def test_title_drops_any_number(self):
+  for text in ('1. 근거','Ⅰ 근거','Ⅰ. 근거','2) 목적','근거','  12. 기대 효과'):
+   with self.subTest(text=text):self.assertIn(build.heading_title(text),('근거','목적','기대 효과'))
+ def test_box_is_default_and_numbers_in_order(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/'계획.hwpx';report=build.build(self.data,out)
+   found,head=self.boxes(out)
+  self.assertFalse(report['blocked'])
+  self.assertEqual([texts for texts,_ in found],[['Ⅰ','근거'],['Ⅱ','목적'],['Ⅲ','운영 방침'],['Ⅳ','세부 운영 내용'],['Ⅴ','예산'],['Ⅵ','기대 효과']])
+  checks={c['check']:c for c in report['checks']}
+  self.assertTrue(checks['secnum']['ok']);self.assertIn('ⅠⅡⅢⅣⅤⅥ',checks['secnum']['detail'])
+  self.assertTrue(checks['empty']['ok'])        # 표 안의 '근거'·'목적'을 필수 절로 읽는다
+ def test_box_uses_the_school_tab_and_rule_pictures(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/'계획.hwpx';build.build(self.data,out)
+   found,head=self.boxes(out)
+  _,cells=found[0];pics=[]
+  for c in cells:
+   fill=head.find(f".//hh:borderFill[@id='{c.get('borderFillIDRef')}']",build.NS)
+   img=fill.find('.//hc:img',build.NS);pics.append(img.get('binaryItemIDRef') if img is not None else None)
+  self.assertEqual(pics,['image1','image2'])
+  run=cells[0].find('.//hp:run',build.NS);char=head.find(f".//hh:charPr[@id='{run.get('charPrIDRef')}']",build.NS)
+  self.assertEqual((char.get('height'),char.get('textColor')),('1500','#FFFFFF'))
+  self.assertIsNotNone(char.find('hh:bold',build.NS))
+ def test_without_school_pictures_draws_solid_box(self):
+  # 다른 학교 양식에는 근거형 그림이 없다 — 단색 탭과 굵은 밑줄로 같은 모양을 그린다
+  original=build.BOX_TAB_SHA;build.BOX_TAB_SHA='0'*64
+  try:
+   with tempfile.TemporaryDirectory() as tmp:
+    out=Path(tmp)/'계획.hwpx';report=build.build(self.data,out)
+    found,head=self.boxes(out)
+  finally:build.BOX_TAB_SHA=original
+  self.assertFalse(report['blocked'])
+  _,cells=found[0]
+  tab=head.find(f".//hh:borderFill[@id='{cells[0].get('borderFillIDRef')}']",build.NS)
+  rule=head.find(f".//hh:borderFill[@id='{cells[1].get('borderFillIDRef')}']",build.NS)
+  self.assertEqual(tab.find('.//hc:winBrush',build.NS).get('faceColor'),build.BOX_TAB_GRAY)
+  self.assertEqual(rule.find('hh:bottomBorder',build.NS).get('type'),'SOLID')
+ def test_line_style_keeps_old_headings(self):
+  self.data['section_style']='line'
+  with tempfile.TemporaryDirectory() as tmp:
+   out=Path(tmp)/'계획.hwpx';report=build.build(self.data,out)
+   found,_=self.boxes(out)
+   text=out.with_suffix('.txt').read_text()
+  self.assertFalse(report['blocked']);self.assertEqual(found,[])
+  self.assertIn('1. 근거',text)
+ def test_bad_style_and_too_many_sections_rejected(self):
+  with self.assertRaisesRegex(ValueError,'section_style'):build.validate(dict(self.data,section_style='round'))
+  data=copy.deepcopy(self.data)
+  data['pages'][0]+=[{'kind':'heading','text':f'{n}. 절'} for n in range(7,12)]
+  with self.assertRaisesRegex(ValueError,'Ⅰ~Ⅹ'):build.validate(data)
 if __name__=='__main__':unittest.main()
