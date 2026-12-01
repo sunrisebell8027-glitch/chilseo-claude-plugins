@@ -1,2 +1,2 @@
 lxml>=5
-python-hwpx>=6.6
+python-hwpx>=6.6,<8
