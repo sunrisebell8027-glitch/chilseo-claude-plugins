@@ -907,7 +907,9 @@ function drawInfo(e) {
     lines.forEach(s => { const li = document.createElement('li'); li.appendChild(make('span', s.name)); li.appendChild(make('span', won(s.amount))); ul.appendChild(li); });
     paper.appendChild(ul);
   }
-  if (OFFICE) {
+  if (OFFICE && d.with_title) {
+    paper.appendChild(make('p', `‘${d.with_title}’에 붙여 함께 결재해요. 기안문은 그 문서에서 볼 수 있어요.`, 'note'));
+  } else if (OFFICE) {
     paper.appendChild(make('p', d.status === 'done' ? '결재를 마친 문서예요. 본문은 에듀파인에서 볼 수 있어요.'
       : d.status === 'todo' ? '아직 기안문을 쓰지 않았어요. 쓰면 여기에서 바로 볼 수 있어요.' : '기안문을 보드에 넣으면 여기에서 바로 볼 수 있어요.', 'note'));
     if (d.status !== 'done' && d.need) askBox(d.draft_ask);

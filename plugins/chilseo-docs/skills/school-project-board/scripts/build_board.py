@@ -151,6 +151,11 @@ def validate_data(data):
             raise ValueError(f'{doc["id"]}의 phase에는 prep, notice, run, close 가운데 하나를 넣어 주세요.')
         if doc.get('need') and doc.get('phase'):
             raise ValueError(f'{doc["id"]}에는 need와 phase를 함께 쓰지 말고 하나만 넣어 주세요.')
+        if 'with' in doc:  # 다른 문서에 붙여 함께 결재하는 문서(예: 계획서에 붙이는 가정통신문). 따로 기안문을 쓰지 않는다
+            if not isinstance(doc['with'], str) or doc['with'] == doc['id'] or doc['with'] not in {d.get('id') for d in data['docs']}:
+                raise ValueError(f'{doc["id"]}의 with에는 함께 결재할 다른 문서의 id를 넣어 주세요.')
+            if doc.get('draft'):
+                raise ValueError(f'{doc["id"]}에는 with와 draft를 함께 쓰지 말아 주세요. 함께 결재하는 문서는 그 문서의 기안문 하나만 써요.')
         if 'doc_no' in doc and not isinstance(doc['doc_no'], str):
             raise ValueError(f'{doc["id"]}의 doc_no에는 문서번호 글자를 넣어 주세요.')
         if 'draft' in doc and not isinstance(doc['draft'], dict):
@@ -362,7 +367,7 @@ def check(data):
     if 'guide' in data: out.append(guide_check(data))
 
     # 길잡이 문서(need)는 보드를 만들 때 기안문 초안을 함께 넣는다. 빠진 문서를 알려 준다(결재를 마친 문서는 에듀파인에 있으니 뺀다)
-    wanted = [d for d in data['docs'] if d.get('need') and d['status'] != 'done']
+    wanted = [d for d in data['docs'] if d.get('need') and d['status'] != 'done' and not d.get('with')]
     if wanted:
         bare = [d['title'] for d in wanted if not d.get('draft')]
         add('기안문 초안', '기안문 초안', 'warn' if bare else 'ok',
@@ -494,13 +499,15 @@ def page_data(data, results):
     now, nxt = (None, None) if 'guide' in data else now_next([d for d, _ in order])
     checklist = lambda d: [{'text': c, 'done': False} if isinstance(c, str) else {'text': c['text'], 'done': c.get('done', False)}
                            for c in d.get('checklist', [])]
+    titles = {d['id']: d['title'] for d in data['docs']}
     docs = [{**{k: v for k, v in d.items() if k not in ('draft', 'images', 'checklist')},
              'kind': d.get('kind', ''), 'group': group, 'status_label': names[d['status']],
              'date_text': fmt(d['date']) if d.get('date') else '', 'due_text': fmt(d['due']) if d.get('due') else '',
              'amount': money.get(d['id']) if use['budget'] else None, 'draft': papers.get(d['id']),
              'links': d.get('links', []), 'note': d.get('note', ''), 'checklist': checklist(d), 'images': shown_images(d),
              'ask': TASK_PROMPT.format(project=data['project'], title=d['title']),
-             'draft_ask': DRAFT_PROMPT.format(project=data['project'], title=d['title'])}
+             'draft_ask': DRAFT_PROMPT.format(project=data['project'], title=d['title']),
+             'with_title': titles.get(d.get('with'), '')}
             for d, group in order]
     schedule = [{**s, 'date_text': fmt(s['date']), 'days': (day(s['date']) - today).days}
                 for s in sorted(data.get('schedule', []), key=lambda s: s['date'])]

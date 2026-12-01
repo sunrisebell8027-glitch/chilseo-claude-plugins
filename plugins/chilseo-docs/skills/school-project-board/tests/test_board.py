@@ -524,6 +524,14 @@ class BoardTest(unittest.TestCase):
         report = next(d for d in data['docs'] if d['id'] == 'report')
         report['status'] = 'done'; report['doc_no'] = '한빛초등학교-9999'; report['date'] = '2026-12-01'
         self.assertEqual(row(data)['status'], 'ok')
+        # 다른 문서에 붙여 함께 결재하는 문서는 초안이 없어도 된다
+        data = copy.deepcopy(SAMPLE)
+        next(d for d in data['docs'] if d['id'] == 'report')['with'] = 'plan'
+        self.assertEqual(row(data)['status'], 'ok')
+        self.assertEqual(next(d for d in bb.page_data(data, bb.check(data))['docs'] if d['id'] == 'report')['with_title'],
+                         next(d for d in SAMPLE['docs'] if d['id'] == 'plan')['title'])
+        data['docs'][-1]['with'] = 'nope'
+        with self.assertRaisesRegex(ValueError, 'with'): bb.check(data)
         fresh = copy.deepcopy(SAMPLE)
         out = bb.page_data(fresh, bb.check(fresh))
         self.assertIn('기안문 초안을 써서 보드에 넣어 주세요', next(d for d in out['docs'] if d['id'] == 'report')['draft_ask'])
