@@ -459,7 +459,7 @@ def say_steps(data):
 def paper(g, res):
     body = gm.lines(g)
     return {'receiver': g.get('receiver', ''), 'via': g.get('via', ''), 'title': g['title'],
-            'lines': [{'depth': d, 'text': t} for d, t in body], 'copy_body': gm.plain_body(body),
+            'lines': [{'depth': d, 'text': t, 'copy': gm.plain_line(d, t)} for d, t in body], 'copy_body': gm.plain_body(body),
             'checks': res, 'status': gm.overall(res)}
 
 

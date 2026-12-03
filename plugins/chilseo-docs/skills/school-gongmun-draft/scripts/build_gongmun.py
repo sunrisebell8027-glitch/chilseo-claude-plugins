@@ -70,8 +70,15 @@ def lines(data):
             out.append((-1, f'{prefix}{i+1}. {attachment_text(a)}{end}'))
     return out
 
+# 에듀파인 웹한글기안기는 붙여 넣은 글의 이어진 빈칸을 하나로 줄이기도 한다.
+# 항목 앞 들여쓰기(한 단계에 2타)와 '붙임  ', '1부.  끝.'의 두 칸은 묶음 빈칸(U+00A0)으로 넘겨 그대로 남긴다.
+NBSP = '\u00a0'
+
+def plain_line(d, t):
+    return ('' if d <= 0 else NBSP * 2 * d) + re.sub(r' {2,}', lambda m: NBSP * len(m.group()), t)
+
 def plain_body(body):
-    return '\n'.join(('' if d <= 0 else '  ' * d) + t for d, t in body).replace('\n붙임', '\n\n붙임', 1)
+    return '\n'.join(plain_line(d, t) for d, t in body).replace('\n붙임', '\n\n붙임', 1)
 
 # ---------- money ----------
 
@@ -339,7 +346,7 @@ def render(data, results):
         'school': data['school'], 'slogan': data.get('slogan', ''), 'receiver': data.get('receiver', ''),
         'via': data.get('via', ''), 'title': data['title'], 'kind': data.get('kind', '기안문'),
         'written': data.get('written'), 'example': bool(data.get('example')),
-        'lines': [{'depth': d, 'text': t} for d, t in body], 'copy_body': plain_body(body),
+        'lines': [{'depth': d, 'text': t, 'copy': plain_line(d, t)} for d, t in body], 'copy_body': plain_body(body),
         'approval': data.get('approval') or [], 'cooperation': data.get('cooperation') or [],
         'footer': data.get('footer') or {}, 'ledger': data.get('ledger') or [], 'todo': data.get('todo') or [],
         'links': data.get('links') or [], 'checks': results, 'status': overall(results),

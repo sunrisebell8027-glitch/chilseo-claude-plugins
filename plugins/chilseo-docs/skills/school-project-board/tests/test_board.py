@@ -36,7 +36,8 @@ global.document = {
   getElementById: __el,
   querySelector(sel) { return __el('query:' + sel); }, querySelectorAll() { return []; },
   createElement() { return new Element(); }, createTextNode(text) { const e = new Element(); e.textContent = text; return e; },
-  documentElement: new Element(), body: new Element(), execCommand() { return false; }
+  documentElement: new Element(), body: new Element(), execCommand() { return false; },
+  addEventListener(type, fn) { (global.__docEvents = global.__docEvents || {})[type] = fn; }
 };
 global.localStorage = { getItem() { throw Error('localStorage disabled'); }, setItem() { throw Error('localStorage disabled'); }, removeItem() { throw Error('localStorage disabled'); } };
 global.matchMedia = () => ({ matches: false, addEventListener() {} });
@@ -144,6 +145,11 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(buy2['amount'], 246000)
         self.assertTrue(buy2['draft']['copy_body'].startswith('1. 관련'))
         self.assertIn('한빛초등학교-1234', buy2['draft']['copy_body'])
+        # 에듀파인에 붙여 넣을 때 들여쓰기가 줄지 않게 줄마다 묶음 빈칸으로 시작하는 복사용 글을 함께 싣는다
+        nb = '\u00a0'
+        deep = [l for l in buy2['draft']['lines'] if l['depth'] > 0]
+        self.assertTrue(deep and all(l['copy'] == nb * 2 * l['depth'] + l['text'].replace('  ', nb * 2) for l in deep))
+        self.assertNotIn('  ', buy2['draft']['copy_body'])
 
     def test_sample_guide_and_flow_heads_name_different_counts(self):
         html = bb.render(SAMPLE, bb.check(SAMPLE))
