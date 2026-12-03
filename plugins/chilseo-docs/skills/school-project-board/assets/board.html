@@ -878,7 +878,7 @@ function drawDraft(d, into, bare) {
   };
   if (bare) actions();
   const body = make('div', null, 'paper-body');
-  g.lines.forEach(l => body.appendChild(make('div', l.text, l.depth < 0 ? 'att' : 'ln l' + l.depth)));
+  g.lines.forEach(l => { const n = make('div', l.text, l.depth < 0 ? 'att' : 'ln l' + l.depth); n.dataset.copy = l.copy; body.appendChild(n); });
   paper.appendChild(body);
   if (g.lines.length > 12) {
     body.classList.add('clip'); body.id = bare ? 'sheetBody' : 'paperBody';
@@ -984,10 +984,28 @@ if (drafted.length) {
   $('draftDlg').addEventListener('click', e => { if (e.target === $('draftDlg')) $('draftDlg').close(); });
 }
 
+// 복사할 때는 글자 모양 없이 글만 넘긴다. 에듀파인·한글에 붙여 넣으면 붙여 넣는 자리의 글꼴을 따른다.
+// 기안문 본문을 여러 줄 끌어 고르면 항목 앞 빈칸까지 넣은 줄(data-copy)로 바꿔 넘긴다.
+let pendingCopy = null;
+document.addEventListener('copy', e => {
+  if (!e.clipboardData) return;
+  let text = pendingCopy;
+  if (text == null) {
+    const sel = getSelection();
+    if (!sel || sel.isCollapsed) return;
+    text = sel.toString();
+    const lines = [...document.querySelectorAll('[data-copy]')].filter(n => sel.containsNode(n, true));
+    if (lines.length > 1) text = lines.map((n, i) => (i && n.classList.contains('att') && !lines[i - 1].classList.contains('att') ? '\n' : '') + n.dataset.copy).join('\n');
+    else if (lines.length === 1 && lines[0].textContent.trim() === text.trim()) text = lines[0].dataset.copy;
+  }
+  e.clipboardData.setData('text/plain', text);
+  e.preventDefault();
+});
+
 function copy(text, toast, done) {
   const ok = () => { toast.textContent = done; };
   const manual = () => { toast.textContent = '글을 끌어 골라 복사해 주세요.'; };
-  const fallback = () => { const ta = $('clip'); ta.value = text; ta.select(); try { document.execCommand('copy') ? ok() : manual(); } catch (e) { manual(); } };
+  const fallback = () => { const ta = $('clip'); ta.value = text; ta.select(); pendingCopy = text; let copied = false; try { copied = document.execCommand('copy'); } catch (e) {} pendingCopy = null; copied ? ok() : manual(); };
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback); else fallback();
 }
 
