@@ -5,8 +5,16 @@ R=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(R/'scripts'))
 import build,gate,fix_namespaces
 EXAMPLE=R/'examples/sample_reading_week.json'
+
+
+def body_example():
+    """예시 계획서의 본문만(지도일지·출석부 쪽을 빼고 수당 검사를 끔) — 본문·표 모양 시험용."""
+    data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+    data['pages'] = [p for p in data['pages'] if p[0]['kind'] != 'form']
+    data['allowance'] = False
+    return data
 class BuildTests(unittest.TestCase):
- def setUp(self):self.data=json.loads(EXAMPLE.read_text())
+ def setUp(self):self.data=body_example()
  def test_non_object_input_has_korean_error(self):
   with tempfile.TemporaryDirectory() as tmp:
    source=Path(tmp)/'입력.json';source.write_text('[]')
@@ -242,7 +250,7 @@ class BuildTests(unittest.TestCase):
 
 class SectionBoxTests(unittest.TestCase):
  """절 제목은 기본으로 칠서초 근거형 제목 상자(회색 탭 Ⅰ │ 밑줄 위 제목)다."""
- def setUp(self):self.data=json.loads(EXAMPLE.read_text())
+ def setUp(self):self.data=body_example()
  def boxes(self,out):
   with zipfile.ZipFile(out) as z:
    sec=E.fromstring(z.read('Contents/section0.xml'));head=E.fromstring(z.read('Contents/header.xml'))

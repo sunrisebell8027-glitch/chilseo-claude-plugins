@@ -6,10 +6,10 @@
 날짜 칸(출석부 열·지도일지 묶음)만 늘이거나 줄인다.
 
 계획 JSON 블록:
-  {"kind": "form", "form": "log", "label": "[붙임4] 영어캠프 지도일지",
+  {"kind": "form", "form": "log", "label": "[붙임1] 영어캠프 지도일지",
    "title": "2026학년도 겨울방학 영어캠프 지도일지", "periods": 4,
    "days": [{"date": "1/11", "teacher": "", "target": "", "time": "", "contents": ["", ...]}, ...]}
-  {"kind": "form", "form": "attendance", "label": "[붙임1] 영어캠프 출석부",
+  {"kind": "form", "form": "attendance", "label": "[붙임2] 영어캠프 출석부",
    "title": "2026학년도 겨울방학 영어캠프 출석부", "dates": ["1/11", ...], "rows": 20}
 """
 from __future__ import annotations

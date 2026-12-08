@@ -6,6 +6,14 @@ R = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(R / 'scripts'))
 import build, gate
 EXAMPLE = R / 'examples/sample_reading_week.json'
+
+
+def body_example():
+    """예시 계획서의 본문만(지도일지·출석부 쪽을 빼고 수당 검사를 끔) — 본문·표 모양 시험용."""
+    data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+    data['pages'] = [p for p in data['pages'] if p[0]['kind'] != 'form']
+    data['allowance'] = False
+    return data
 NS = dict(build.NS, hc='http://www.hancom.co.kr/hwpml/2011/core')
 
 
@@ -21,7 +29,7 @@ def ptext(p):
 
 class StyleTests(unittest.TestCase):
     def setUp(self):
-        self.data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+        self.data = body_example()
 
     def test_body_spacing_zero_and_line_spacing_160(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -61,10 +69,10 @@ class CopyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        data = json.loads(EXAMPLE.read_text(encoding='utf-8')); data['section_style'] = 'line'
+        data = body_example(); data['section_style'] = 'line'
         cls.source = Path(cls.tmp.name) / '작년 계획서.hwpx'
         build.build(data, cls.source)
-        cls.data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+        cls.data = body_example()
 
     @classmethod
     def tearDownClass(cls):
@@ -149,7 +157,7 @@ class VariantTests(unittest.TestCase):
     """가정통신문처럼 두 판(가: 작년 양식 그대로, 나: 통신문 스킬판)을 함께 만드는 쪽."""
 
     def setUp(self):
-        self.data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+        self.data = body_example()
         self.data['pages'] += [
             [{'kind': 'text', 'text': '붙임 2. 가판 글', 'variant': {'group': '가정통신문', 'name': '가', 'title': '작년 양식 그대로'}}],
             [{'kind': 'text', 'text': '붙임 2. 나판 글', 'variant': {'group': '가정통신문', 'name': '나', 'title': '통신문 스킬판'}}],
@@ -194,7 +202,7 @@ class VariantTests(unittest.TestCase):
             build.validate(late)
 
     def test_no_variant_data_is_unchanged(self):
-        data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+        data = body_example()
         self.assertIs(build.pick_variants(data), data)
 
 
@@ -205,7 +213,7 @@ class CopyDocTests(unittest.TestCase):
         import copy_doc
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / '작년.hwpx'
-            build.build(json.loads(EXAMPLE.read_text(encoding='utf-8')), src)
+            build.build(body_example(), src)
             out = Path(tmp) / '올해.hwpx'
             counts = copy_doc.copy_doc(src, out, [['2026. 12. 7.(월)', '2027. 1. 11.(월)']])
             self.assertGreater(counts[0]['count'], 0)
