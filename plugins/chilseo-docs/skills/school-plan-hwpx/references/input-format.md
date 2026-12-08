@@ -36,6 +36,7 @@
 - `copy`는 견본 HWPX의 붙임을 서식 그대로 옮긴다: `{"kind": "copy", "source": "견본.hwpx", "from": "[붙임1]", "to": "[붙임3]", "replace": [["옛 글", "새 글"]], "clear": [{"table": 1, "rows": "3-", "cols": "2-3"}]}`. `source`는 입력 JSON 폴더 기준(절대 경로도 된다). `to`는 그 문단 앞까지(비우면 끝까지). `replace`는 하나라도 못 찾으면 멈춘다. 자세한 검토 방법은 SKILL.md "붙임은 견본 양식 그대로".
 - `copy`의 `from`을 빼면 견본 처음부터 옮긴다(가정통신문 한 장 통째로). `replace`는 같은 견본에서 옮긴 블록 어디에서든 한 번은 찾아야 한다.
 - 쪽 첫 블록의 `variant`: `{"group": "가정통신문", "name": "가", "title": "작년 양식 그대로", "default": true}`. 같은 group의 쪽이 둘 이상이면 결재본에는 default(없으면 첫 판)만, `…_두 판 비교.hwpx`에는 모두 들어간다. 자세한 쓰임은 SKILL.md "가정통신문은 두 판을 함께".
+- `form`: 칠서초 표준 지도일지·출석부 양식. 출석부 `{"kind": "form", "form": "attendance", "label": "[붙임1] … 출석부", "title": "… 출석부", "dates": ["1/11", …], "rows": 20}`, 지도일지 `{"kind": "form", "form": "log", "label": "[붙임4] … 지도일지", "title": "… 지도일지", "periods": 4, "days": [{"date": "1/11", "teacher": "", "target": "", "time": "", "contents": []}]}`. 자세한 쓰임은 SKILL.md "지도일지·출석부는 학교 양식으로".
 
 - 표의 첫 줄은 머리행이다. 모든 줄의 칸 수는 `widths` 길이와 같아야 한다.
 - `widths`는 비율이다. 표 전체 너비는 양식 본문 너비로 맞춘다.
