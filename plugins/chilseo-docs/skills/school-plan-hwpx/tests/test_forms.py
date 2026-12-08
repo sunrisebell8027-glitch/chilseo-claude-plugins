@@ -28,6 +28,9 @@ def cells(t):
 class FormTests(unittest.TestCase):
     def setUp(self):
         self.data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+        # 양식 하나씩 시험하려고 예시의 지도일지·출석부 쪽을 빼고 수당 검사를 끈다.
+        self.data['pages'] = [p for p in self.data['pages'] if p[0]['kind'] != 'form']
+        self.data['allowance'] = False
 
     def build_with(self, *blocks):
         data = copy.deepcopy(self.data)
@@ -91,6 +94,53 @@ class FormTests(unittest.TestCase):
         for b in bad:
             with self.subTest(b=b), self.assertRaises(ValueError):
                 forms.validate(b)
+
+
+LOG = {'kind': 'form', 'form': 'log', 'label': '[붙임1] 캠프 지도일지', 'title': '캠프 지도일지', 'periods': 2,
+       'days': [{'date': '1/18'}, {'date': '1/19'}]}
+ATT = {'kind': 'form', 'form': 'attendance', 'label': '[붙임2] 캠프 출석부', 'title': '캠프 출석부', 'dates': ['1/18', '1/19']}
+LETTER = [{'kind': 'text', 'text': '[붙임3] 가정통신문'}, {'kind': 'text', 'text': '안내 글'}]
+
+
+class AllowanceDocTests(unittest.TestCase):
+    """수당을 주는 계획은 지도일지·출석부를 붙임 1·2처럼 이어서 넣어야 만든다."""
+    def setUp(self):
+        self.data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+        self.body = [p for p in self.data['pages'] if p[0]['kind'] != 'form']
+
+    def check(self, *pages, **top):
+        data = dict(copy.deepcopy(self.data), pages=copy.deepcopy(self.body) + [list(p) for p in pages], **top)
+        build.validate(data)
+
+    def test_example_has_both_forms_next_to_each_other(self):
+        build.validate(self.data)
+        kinds = [p[0].get('form') for p in self.data['pages'] if p[0]['kind'] == 'form']
+        self.assertEqual(kinds, ['log', 'attendance'])
+
+    def test_missing_forms_block(self):
+        with self.assertRaisesRegex(ValueError, '지도일지·출석부를 붙임으로 꼭'):
+            self.check()
+        with self.assertRaisesRegex(ValueError, '출석부를 붙임으로 꼭'):
+            self.check([LOG])
+
+    def test_forms_must_be_next_to_each_other(self):
+        with self.assertRaisesRegex(ValueError, '이어서'):
+            self.check([dict(ATT, label='[붙임1] 캠프 출석부')], LETTER, [dict(LOG, label='[붙임4] 캠프 지도일지')])
+        with self.assertRaisesRegex(ValueError, '번호가 이어지지'):
+            self.check([LOG], [dict(ATT, label='[붙임4] 캠프 출석부')])
+        self.check([LOG], [ATT], LETTER)
+        self.check([dict(ATT, label='[붙임1] 캠프 출석부')], [dict(LOG, label='[붙임2] 캠프 지도일지')])
+
+    def test_allowance_flag(self):
+        self.check(allowance=False)                       # 수당 없다고 적으면 건너뜀
+        body = [[b for b in p if '강사비' not in json.dumps(b, ensure_ascii=False)] for p in self.body]
+        data = dict(copy.deepcopy(self.data), pages=body)
+        data.pop('budget'); data.pop('slots')
+        build.validate(data)                              # 수당 낱말이 없으면 건너뜀
+        with self.assertRaisesRegex(ValueError, '지도일지'):
+            build.validate(dict(data, allowance=True))   # 낱말이 없어도 true면 검사
+        with self.assertRaisesRegex(ValueError, 'allowance'):
+            self.check(allowance='예')
 
 
 if __name__ == '__main__':

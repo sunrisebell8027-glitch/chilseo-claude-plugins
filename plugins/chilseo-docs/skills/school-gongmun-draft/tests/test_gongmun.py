@@ -154,4 +154,15 @@ class GongmunTests(unittest.TestCase):
   self.data['items']=[{'text':'재료: '+ '9'*5000 +'원*2개=2원'}]
   with self.assertRaisesRegex(ValueError,'금액'):
    g.check(self.data)
+ def test_allowance_payment_needs_log_and_attendance_together(self):
+  self.data['title']='2026. 겨울방학 캠프 지도수당 지급 건의'
+  att=lambda *ns:[{'name':n,'count':1,'ready':True} for n in ns]
+  self.data['attachments']=att('지급 명세서')
+  self.assertEqual(by_id(g.check(self.data))['C6']['status'],'fail')
+  self.data['attachments']=att('지도일지','지급 명세서','출석부')
+  self.assertEqual(by_id(g.check(self.data))['C6']['status'],'fail')
+  self.data['attachments']=att('캠프 지도일지','캠프 출석부','지급 명세서')
+  self.assertEqual(by_id(g.check(self.data))['C6']['status'],'ok')
+ def test_non_allowance_has_no_c6(self):
+  self.assertNotIn('C6',by_id(g.check(self.data)))
 if __name__=='__main__':unittest.main()

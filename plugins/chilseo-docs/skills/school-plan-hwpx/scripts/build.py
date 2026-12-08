@@ -190,6 +190,43 @@ def validate(data, masthead_text=None):
                 if align is not None and (len(align)!=len(widths) or any(a not in ALIGN for a in align)):
                     raise ValueError('Invalid table column alignment')
             elif block['kind'] not in ('heading','subheading','text','note','copy','form'): raise ValueError('Unknown content block')
+    check_allowance_docs(data)
+
+# 수당을 주는 계획(외부 강사료·교내 지도수당 등)은 지도일지·출석부가 정산 근거라 붙임으로 꼭 넣고,
+# 두 붙임은 붙임 1·2처럼 이어서 둔다(2026-12-08 선생님 요청). 수당을 주지 않으면 "allowance": false.
+ALLOWANCE_WORDS=re.compile(r'수당|강사료|강사비')
+LOG_ATT_NAMES={'log':'지도일지','attendance':'출석부'}
+
+def allowance_words(data):
+    parts=[]
+    if isinstance(data.get('budget'),dict):
+        parts+=[str(i.get('name','')) for i in budget_items(data['budget'])[0]]
+    for page in data['pages']:
+        for b in page:
+            if b['kind']=='table':parts+=[str(c) for row in b['rows'] for c in row]
+            elif isinstance(b.get('text'),str):parts.append(b['text'])
+    return sorted(set(ALLOWANCE_WORDS.findall(' '.join(parts))))
+
+def check_allowance_docs(data):
+    flag=data.get('allowance')
+    if flag is not None and not isinstance(flag,bool):
+        raise ValueError('allowance는 true(수당을 줌) 또는 false(수당 없음)로 적어 주세요')
+    words=allowance_words(data)
+    if not (flag if flag is not None else bool(words)):return
+    pages=[(i,forms.form_key(p[0].get('form'))) for i,p in enumerate(data['pages']) if p[0].get('kind')=='form']
+    why=f"('{'·'.join(words)}'가 있어요)" if words else ''
+    missing=[n for k,n in LOG_ATT_NAMES.items() if k not in {k2 for _,k2 in pages}]
+    if missing:
+        raise ValueError(f"강사·지도교사에게 수당을 주는 계획이에요{why}. 수당 정산 근거가 되도록 {'·'.join(missing)}를 붙임으로 꼭 넣어 주세요. "
+                         '지도일지·출석부는 form 블록으로 붙임 1·2에 이어서 둡니다. 수당을 주지 않는 계획이면 맨 위에 "allowance": false를 적어 주세요.')
+    idx=[i for i,_ in pages]
+    if idx!=list(range(idx[0],idx[0]+len(idx))):
+        raise ValueError('지도일지와 출석부는 붙임 1·2처럼 이어서 두어 주세요. 두 쪽 사이에 다른 붙임(가정통신문·설문 등)이 있어요. 다른 붙임은 그 뒤로 옮겨 주세요.')
+    nums=[re.search(r'붙임\s*(\d+)',str(data['pages'][i][0].get('label',''))) for i in idx]
+    if all(nums):
+        nums=[int(m.group(1)) for m in nums]
+        if nums!=list(range(nums[0],nums[0]+len(nums))):
+            raise ValueError(f"지도일지·출석부 붙임 번호가 이어지지 않아요({', '.join('붙임 '+str(n) for n in nums)}). 붙임 1·2처럼 이어서 매겨 주세요.")
 
 # 절 제목 — 기본은 칠서초 근거형 양식의 제목 상자다: 짙은 회색 탭 안의 흰 로마숫자(Ⅰ)와
 # 회색 그러데이션 밑줄 위의 제목. 학교 계획서는 절 제목 자리가 두 갈래(로마숫자형은 표 안,
