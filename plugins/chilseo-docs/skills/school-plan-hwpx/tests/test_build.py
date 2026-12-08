@@ -137,9 +137,11 @@ class BuildTests(unittest.TestCase):
   for i in heads[1:]:
    if body[i].get('pageBreak')=='1':continue
    self.assertEqual(text(body[i-1]),'',text(body[i]))
-  marks=[p for p in body if re.match(r'^[가-하]\. ',text(p))]
+  # 표지 뒤는 고정폭 빈칸, 내어쓰기는 표지+고정폭 빈칸 폭(양쪽 정렬에도 둘째 줄이 맞는다)
+  marks=[p for p in body if re.match(r'^[가-하]\.\S',text(p)) and p.find('./hp:run/hp:t/hp:fwSpace',ns) is not None]
   self.assertTrue(marks)
-  for p in marks:self.assertEqual(intent[p.get('paraPrIDRef')],build.HANG_INDENT)
+  want=str(-build.mark_width('가.','한컴산뜻돋움',11))
+  for p in marks:self.assertEqual(intent[p.get('paraPrIDRef')],want)
  def test_blank_line_before_section_box(self):
   with tempfile.TemporaryDirectory() as tmp:
    out=Path(tmp)/'상자빈줄.hwpx';build.build(copy.deepcopy(self.data),out)

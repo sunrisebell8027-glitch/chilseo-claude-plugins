@@ -51,11 +51,20 @@ except ImportError:
     _bootstrap()
 SCRIPTS = Path(__file__).resolve().parent
 SKILL = SCRIPTS.parent
+sys.path.insert(0, str(SCRIPTS))
+from import_fragment import Importer
 DEFAULT_TEMPLATE = SKILL/'templates'/'chilseo_plan_template.hwpx'
 NS = {k: f'http://www.hancom.co.kr/hwpml/2011/{v}' for k,v in [('hp','paragraph'),('hh','head'),('hc','core')]}
 NS['opf']='http://www.idpf.org/2007/opf/'
 def q(k):
     a,b=k.split(':'); return '{'+NS[a]+'}'+b
+
+def resolve_source(name, base=None):
+    """견본 한글 파일은 입력 JSON 옆에서 먼저 찾는다."""
+    p=Path(name).expanduser()
+    for c in ([p] if p.is_absolute() else [Path(base or '.')/p, Path.cwd()/p]):
+        if c.exists():return c
+    raise FileNotFoundError(f'견본 한글 파일을 찾지 못했어요: {name}')
 
 def resolve_template(name=None, base=None):
     """A template name is looked up next to the input JSON, then in templates/."""
@@ -89,9 +98,18 @@ def validate(data, masthead_text=None):
         raise ValueError('pages에는 비어 있지 않은 쪽 목록을 입력해 주세요')
     for page in data['pages']:
         for block in page:
-            if not isinstance(block,dict) or block.get('kind') not in ('heading','subheading','text','note','table'):
+            if not isinstance(block,dict) or block.get('kind') not in ('heading','subheading','text','note','table','copy'):
                 raise ValueError('각 블록의 kind를 확인해 주세요')
-            if block['kind']=='table':
+            if block['kind']=='copy':
+                if not isinstance(block.get('source'),str) or not block['source']:
+                    raise ValueError('copy 블록에 견본 한글 파일(source)을 적어 주세요')
+                if not isinstance(block.get('from'),str) or not block['from'].strip():
+                    raise ValueError('copy 블록에 옮길 첫 문단(from)을 적어 주세요. 예: "[붙임1]"')
+                if block.get('to') is not None and not isinstance(block['to'],str):
+                    raise ValueError('copy 블록의 to는 글자로 적어 주세요')
+                if not isinstance(block.get('replace',[]),list) or not isinstance(block.get('clear',[]),list):
+                    raise ValueError('copy 블록의 replace와 clear는 목록으로 적어 주세요')
+            elif block['kind']=='table':
                 rows=block.get('rows'); widths=block.get('widths'); align=block.get('align')
                 if not isinstance(rows,list) or not rows or not isinstance(widths,list) or not widths or any(type(w) not in (int,float) or not math.isfinite(w) or w<=0 for w in widths):
                     raise ValueError('표의 rows와 양수 widths를 확인해 주세요')
@@ -159,7 +177,7 @@ def validate(data, masthead_text=None):
                 align=block.get('align')
                 if align is not None and (len(align)!=len(widths) or any(a not in ALIGN for a in align)):
                     raise ValueError('Invalid table column alignment')
-            elif block['kind'] not in ('heading','subheading','text','note'): raise ValueError('Unknown content block')
+            elif block['kind'] not in ('heading','subheading','text','note','copy'): raise ValueError('Unknown content block')
 
 # 절 제목 — 기본은 칠서초 근거형 양식의 제목 상자다: 짙은 회색 탭 안의 흰 로마숫자(Ⅰ)와
 # 회색 그러데이션 밑줄 위의 제목. 학교 계획서는 절 제목 자리가 두 갈래(로마숫자형은 표 안,
@@ -188,9 +206,27 @@ TABLE_INNER=('SOLID','0.12 mm','#808080')      # 안쪽 선
 # 칸 안 여백(HWPUNIT, 1mm≈283) — 한/글 기본값. 좌우 0.5mm면 글이 선에 붙어 빽빽하다.
 TABLE_CELL_MARGIN={'left':510,'right':510,'top':141,'bottom':141}  # 좌우 1.8mm, 위아래 0.5mm
 ALIGN={'center':'CENTER','justify':'JUSTIFY','left':'LEFT','right':'RIGHT'}
-# Wrapped "가. …" lines start under the text, not under the marker (내어쓰기 16 pt).
-HANG_INDENT='-1600'
-HANG_MARK=re.compile(r'^(?:[가-하]\.|\d+\)|\(\d+\)|[가-하]\))\s')
+# 본문 자간 0 · 줄 간격 160%(한/글 기본값). 학교 양식 글자 모양의 자간 -12를 그대로 쓰면
+# 글이 빽빽하고 내어쓰기가 어긋난다(2026-12-08 선생님 요청). 표 안 줄 간격은 130%로 둔다.
+BODY_SPACING='0'
+BODY_LINE_SPACING='160'
+CELL_LINE_SPACING='130'
+# Wrapped "가. …" lines start under the text, not under the marker.
+# 표지 뒤 빈칸은 고정폭 빈칸(양쪽 정렬에도 늘지 않는다)으로 쓰고, 내어쓰기는 표지 글자 폭 +
+# 고정폭 빈칸 폭으로 잰다. 보통 빈칸은 양쪽 정렬 때 줄마다 늘어나서 둘째 줄과 어긋난다.
+HANG_MARK=re.compile(r'^(?P<mark>[가-하]\.|\d+\)|\(\d+\)|[가-하]\))\s+')
+# 글자 폭(글자 크기 대비). 한컴산뜻돋움은 글꼴 파일에서 잰 값, 나머지는 보통 값.
+# 고정폭 빈칸(' ')은 그 글꼴 빈칸 폭과 같다 — 한/글 2022로 쪽 그림을 뽑아 둘째 줄과 첫 줄
+# 글 시작이 같은 픽셀에 서는 것을 확인했다(2026-12-08).
+FONT_ADVANCE={'한컴산뜻돋움':{'hangul':0.932,'.':0.297,')':0.446,'(':0.446,'digit':0.583,' ':0.264}}
+DEFAULT_ADVANCE={'hangul':1.0,'.':0.3,')':0.4,'(':0.4,'digit':0.55,' ':0.3}
+NOTE_LEAD='  ' # ※ 줄은 앞에 빈칸 두 개(2026-12-08 선생님 요청)
+
+def mark_width(mark,face,size_pt):
+    """'가.' 같은 표지와 고정폭 빈칸의 폭(HWPUNIT, 1pt=100)."""
+    adv=FONT_ADVANCE.get(face,DEFAULT_ADVANCE)
+    em=sum(adv['hangul'] if '가'<=ch<='힣' else adv['digit'] if ch.isdigit() else adv.get(ch,0.5) for ch in mark)
+    return round((em+adv[' '])*size_pt*100)
 def cell_border(ri,ci,ncols,nrows=None):
     """Return (left, right, top, bottom, fill) for a cell by its position.
     Each side is (type, width, color). nrows=None: the last row is unknown."""
@@ -221,6 +257,8 @@ def build(data, target, base=None):
     def char(size,bold=False):
         el=copy.deepcopy(styles.find(f"hh:charPr[@id='{base_char}']",NS));i=str(max(int(x.get('id')) for x in styles)+1)
         el.set('id',i);el.set('height',str(int(size*100)))
+        for sp in el.findall('hh:spacing',NS):
+            for k in sp.attrib:sp.set(k,BODY_SPACING)
         for c in el.findall('hh:bold',NS):el.remove(c)
         if bold:E.SubElement(el,q('hh:bold'))
         styles.append(el);styles.set('itemCnt',str(len(styles)));return i
@@ -228,7 +266,7 @@ def build(data, target, base=None):
     def para_style(base='0',center=False,heading=False):
         el=copy.deepcopy(paras.find(f"hh:paraPr[@id='{base}']",NS));i=str(max(int(x.get('id')) for x in paras)+1);el.set('id',i)
         el.find('hh:align',NS).set('horizontal','CENTER' if center else 'JUSTIFY')
-        for line in el.findall('.//hh:lineSpacing',NS):line.set('value','150' if not center else '130')
+        for line in el.findall('.//hh:lineSpacing',NS):line.set('value',BODY_LINE_SPACING if not center else CELL_LINE_SPACING)
         for margin in el.findall('.//hh:margin',NS):
             for child in margin:
                 local=E.QName(child).localname
@@ -237,10 +275,22 @@ def build(data, target, base=None):
         if br is not None:br.set('keepWithNext','1' if heading else '0');br.set('keepLines','0')
         paras.append(el);paras.set('itemCnt',str(len(paras)));return i
     pst={k:para_style(center=(k=='cell'),heading=(k=='heading')) for k in ['heading','text','cell']}
-    pst['hang']=para_style()
-    for margin in paras.find(f"hh:paraPr[@id='{pst['hang']}']",NS).findall('.//hh:margin',NS):
-        for child in margin:
-            if E.QName(child).localname=='intent':child.set('value',HANG_INDENT)
+    # 본문 글꼴 이름(내어쓰기 폭을 잴 때 쓴다)
+    def body_face():
+        ref=styles.find(f"hh:charPr[@id='{base_char}']",NS).find('hh:fontRef',NS)
+        ff=head.find(".//hh:fontface[@lang='HANGUL']",NS)
+        hit=ff.find(f"hh:font[@id='{ref.get('hangul')}']",NS) if ref is not None and ff is not None else None
+        return hit.get('face') if hit is not None else ''
+    face=body_face();hangs={}
+    def hang_style(mark):
+        width=mark_width(mark,face,11)
+        if width not in hangs:
+            i=para_style()
+            for margin in paras.find(f"hh:paraPr[@id='{i}']",NS).findall('.//hh:margin',NS):
+                for child in margin:
+                    if E.QName(child).localname=='intent':child.set('value',str(-width))
+            hangs[width]=i
+        return hangs[width]
     # Table cells: line spacing 130% with a per-column horizontal alignment.
     cellpst={'CENTER':pst['cell']}
     for a in ('JUSTIFY','LEFT','RIGHT'):
@@ -263,11 +313,16 @@ def build(data, target, base=None):
         counter+=1;return str(counter)
     def ptext(text,kind='text',pagebreak=False,cell=False,align='CENTER'):
         p=copy.deepcopy(para_template)
-        style='heading' if kind=='heading' else ('hang' if kind=='text' and HANG_MARK.match(text) else 'text')
-        p.set('id',pid());p.set('pageBreak','1' if pagebreak else '0');p.set('paraPrIDRef',cellpst[align] if cell else pst[style])
+        hang=HANG_MARK.match(text) if kind=='text' and not cell else None
+        if kind=='note' and not cell and text.lstrip().startswith('※'):text=NOTE_LEAD+text.lstrip()
+        p.set('id',pid());p.set('pageBreak','1' if pagebreak else '0')
+        p.set('paraPrIDRef',cellpst[align] if cell else hang_style(hang['mark']) if hang else pst['heading' if kind=='heading' else 'text'])
         for child in list(p):p.remove(child)
         run=E.SubElement(p,q('hp:run'),charPrIDRef=chars[kind])
-        E.SubElement(run,q('hp:t')).text=text
+        t=E.SubElement(run,q('hp:t'))
+        if hang:
+            t.text=hang['mark'];E.SubElement(t,q('hp:fwSpace')).tail=text[hang.end():]
+        else:t.text=text
         return p
     # Preserve school masthead, decorative title table and emblem; discard the samples.
     for child in list(sec)[3:]:sec.remove(child)
@@ -376,13 +431,22 @@ def build(data, target, base=None):
         # 상자 아래 2mm — 근거형 양식의 바깥 여백
         t.find('hp:outMargin',NS).attrib.update({'left':'0','right':'0','top':'0','bottom':'567'})
         return p
+    # ---- 견본 붙임 옮기기 ----
+    manifest=E.fromstring(parts['Contents/content.hpf'])
+    importer=Importer(head,parts,manifest,pid);copied=[]
     sections=0
     for pi,page in enumerate(data['pages']):
         for bi,block in enumerate(page):
             # One empty line before each big number (after the first) and before 붙임.
             if bi>0 and (block['kind']=='heading' or (block['kind']=='text' and block['text'].startswith('붙임'))):
                 sec.append(ptext('','text'))
-            if block['kind']=='table':
+            if block['kind']=='copy':
+                found=resolve_source(block['source'],base)
+                moved,summary=importer.bring({**block,'_path':found})
+                if moved and pi>0 and bi==0:moved[0].set('pageBreak','1')
+                for p in moved:sec.append(p)
+                copied.append(summary)
+            elif block['kind']=='table':
                 p=table(block)
                 if pi>0 and bi==0:p.set('pageBreak','1')
                 sec.append(p)
@@ -393,7 +457,6 @@ def build(data, target, base=None):
     for el in sec.findall('.//hp:linesegarray',NS):el.getparent().remove(el)
     for i,el in enumerate(sec.findall('.//hp:p',NS)):el.set('id',str(200000+i))
     head.set('secCnt','1')
-    manifest=E.fromstring(parts['Contents/content.hpf'])
     for el in manifest.xpath('//*[starts-with(@id,"section") and @id!="section0"] | //*[starts-with(@idref,"section") and @idref!="section0"]'):el.getparent().remove(el)
     manifest.find('.//opf:title',NS).text=data['title'].replace('\n',' ')
     for el in manifest.findall('.//opf:meta',NS):
@@ -402,7 +465,13 @@ def build(data, target, base=None):
     for name,root in [('Contents/header.xml',head),('Contents/section0.xml',sec),('Contents/content.hpf',manifest)]:parts[name]=E.tostring(root,encoding='UTF-8',xml_declaration=True,standalone=True)
     for name in [n for n in parts if re.fullmatch(r'Contents/section[1-9]\d*\.xml',n)]:parts.pop(name)
     parts.pop('Preview/PrvImage.png',None)
-    texts=[(x.text or '')+''.join('\n'+(b.tail or '') for b in x.findall('hp:lineBreak',NS)) for x in sec.findall('.//hp:t',NS)]
+    def t_text(x):
+        out=x.text or ''
+        for b in x:
+            local=E.QName(b).localname
+            out+=('\n' if local=='lineBreak' else '\t' if local=='tab' else ' ' if local in ('fwSpace','nbSpace') else '')+(b.tail or '')
+        return out
+    texts=[t_text(x) for x in sec.findall('.//hp:t',NS)]
     parts['Preview/PrvText.txt']='\n'.join(texts).encode('utf-8')
     # Standard namespace prefixes are preserved by lxml. Run mandatory namespace fixer too.
     target=Path(target);target.parent.mkdir(parents=True,exist_ok=True)
@@ -414,7 +483,7 @@ def build(data, target, base=None):
     import gate
     required=data.get('required_sections') or ['근거','목적']+(['예산'] if data.get('budget') else [])
     fs,blocked=gate.run(target,required=required)
-    report={'file':str(target),'sha256':hashlib.sha256(target.read_bytes()).hexdigest(),'template':template.name,'template_sha256':hashlib.sha256(template.read_bytes()).hexdigest(),'checks':[f.__dict__ for f in fs],'blocked':bool(blocked),'visual_review':'pending','source_urls':data.get('source_urls',[])}
+    report={'copied':copied,'file':str(target),'sha256':hashlib.sha256(target.read_bytes()).hexdigest(),'template':template.name,'template_sha256':hashlib.sha256(template.read_bytes()).hexdigest(),'checks':[f.__dict__ for f in fs],'blocked':bool(blocked),'visual_review':'pending','source_urls':data.get('source_urls',[])}
     target.with_suffix('.validation.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
     target.with_suffix('.txt').write_text('\n'.join(texts))
     if blocked:raise ValueError('Output validation failed: '+str([f.detail for f in blocked]))
