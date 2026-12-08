@@ -71,6 +71,10 @@ python3 "$S/scripts/build_newsletter.py" 통신문.json -o 결과/가정통신�
 - 그 아래 안내 전문, 회신서 안내(종이로 낸다는 것과 동의 문장), 발행일과 학교장.
 - KRDS(정부 디자인 시스템) 원칙을 따르되 정부 누리집 표시(공식 배너·정부 상징)는 쓰지 않는다. 화면 모양(`assets/preview.html`)은 고치지 않는다.
 
+## 계획서 붙임으로 쓸 때
+
+계획서(`school-plan-hwpx`)에 붙는 가정통신문은 두 판을 함께 만든다: 가(작년 안내장 양식 그대로, `school-plan-hwpx/scripts/copy_doc.py`)와 나(이 스킬판). 이 스킬로 만든 파일을 계획 JSON의 `copy` 블록(from 없이)으로 넣고 `variant`를 단다. 자세한 방법은 `school-plan-hwpx` SKILL.md "가정통신문은 두 판을 함께".
+
 ## 지원 범위
 
 - 검증한 것: 칠서초 가정통신문 양식(2026년 결재된 현장체험학습 가정통신문을 바탕으로 함), 안내 + 참가 동의서 한 장.

@@ -97,14 +97,22 @@ def validate(data, masthead_text=None):
     if not isinstance(data['pages'],list) or any(not isinstance(p,list) or not p for p in data['pages']):
         raise ValueError('pages에는 비어 있지 않은 쪽 목록을 입력해 주세요')
     for page in data['pages']:
-        for block in page:
+        for bi,block in enumerate(page):
             if not isinstance(block,dict) or block.get('kind') not in ('heading','subheading','text','note','table','copy'):
                 raise ValueError('각 블록의 kind를 확인해 주세요')
+            if 'variant' in block:
+                v=block['variant']
+                if bi!=0:
+                    raise ValueError('variant(판)는 그 쪽의 첫 블록에 적어 주세요')
+                if not isinstance(v,dict) or not all(isinstance(v.get(k),str) and v[k].strip() for k in ('group','name','title')):
+                    raise ValueError('variant에는 group(예: "가정통신문")·name(예: "가")·title(예: "작년 양식 그대로")을 글자로 적어 주세요')
+                if 'default' in v and not isinstance(v['default'],bool):
+                    raise ValueError('variant의 default는 true 또는 false로 적어 주세요')
             if block['kind']=='copy':
                 if not isinstance(block.get('source'),str) or not block['source']:
                     raise ValueError('copy 블록에 견본 한글 파일(source)을 적어 주세요')
-                if not isinstance(block.get('from'),str) or not block['from'].strip():
-                    raise ValueError('copy 블록에 옮길 첫 문단(from)을 적어 주세요. 예: "[붙임1]"')
+                if block.get('from') is not None and (not isinstance(block['from'],str) or not block['from'].strip()):
+                    raise ValueError('copy 블록의 from은 옮길 첫 문단의 글로 적어 주세요. 예: "[붙임1]" (견본 처음부터 옮기면 from을 빼요)')
                 if block.get('to') is not None and not isinstance(block['to'],str):
                     raise ValueError('copy 블록의 to는 글자로 적어 주세요')
                 if not isinstance(block.get('replace',[]),list) or not isinstance(block.get('clear',[]),list):
@@ -442,7 +450,7 @@ def build(data, target, base=None):
                 sec.append(ptext('','text'))
             if block['kind']=='copy':
                 found=resolve_source(block['source'],base)
-                moved,summary=importer.bring({**block,'_path':found})
+                moved,summary=importer.bring({**block,'_path':found,'_strict':False})
                 if moved and pi>0 and bi==0:moved[0].set('pageBreak','1')
                 for p in moved:sec.append(p)
                 copied.append(summary)
@@ -453,6 +461,14 @@ def build(data, target, base=None):
             elif block['kind']=='heading' and box:
                 sections+=1;sec.append(section_box(block['text'],sections,pagebreak=pi>0 and bi==0))
             else:sec.append(ptext(block['text'],block['kind'],pagebreak=pi>0 and bi==0))
+    # 바꿀 글은 같은 견본에서 옮긴 블록 중 어디에서든 한 번은 찾아야 한다(옛 날짜가 남지 않게).
+    totals={}
+    for c in copied:
+        for r in c['replaced']:
+            key=(c['source'],r['old']);totals[key]=totals.get(key,0)+r['count']
+    missing=[old for (src,old),n in totals.items() if n==0]
+    if missing:
+        raise ValueError('견본 붙임에서 바꿀 글 '+', '.join(f'"{m}"' for m in missing)+'을(를) 찾지 못했어요. 견본의 글자를 그대로 적어 주세요')
     # Remove stale line-layout caches and any extra section, including manifest entries.
     for el in sec.findall('.//hp:linesegarray',NS):el.getparent().remove(el)
     for i,el in enumerate(sec.findall('.//hp:p',NS)):el.set('id',str(200000+i))
@@ -489,11 +505,56 @@ def build(data, target, base=None):
     if blocked:raise ValueError('Output validation failed: '+str([f.detail for f in blocked]))
     return report
 
+def variant_groups(data):
+    """{그룹: [(쪽 번호, variant)]} — 가정통신문처럼 두 판을 함께 만드는 쪽."""
+    groups={}
+    for i,page in enumerate(data.get('pages') or []):
+        v=page[0].get('variant') if page and isinstance(page[0],dict) else None
+        if isinstance(v,dict) and v.get('group'):groups.setdefault(v['group'],[]).append((i,v))
+    return groups
+
+def pick_variants(data,compare=False):
+    """compare=False: 그룹마다 default(없으면 첫 판)만 남긴 결재용 원고.
+    compare=True: 모든 판을 남기고 판마다 맨 위에 '비교' 줄을 단 원고."""
+    groups=variant_groups(data)
+    if not groups:return data
+    for g,opts in groups.items():
+        if len(opts)<2:raise ValueError(f'"{g}" 판이 하나뿐이에요. 두 판 이상 적거나 variant를 빼 주세요')
+        if len({v['name'] for _,v in opts})!=len(opts):raise ValueError(f'"{g}" 판 이름(name)이 겹쳐요')
+        if sum(1 for _,v in opts if v.get('default'))>1:raise ValueError(f'"{g}"에 default가 둘 이상이에요')
+    keep={};chosen=set()
+    for g,opts in groups.items():
+        c=next((i for i,v in opts if v.get('default')),opts[0][0]);chosen.add(c)
+        for i,v in opts:keep[i]=compare or i==c
+    out=copy.deepcopy(data);pages=[]
+    for i,page in enumerate(out['pages']):
+        if not keep.get(i,True):continue
+        page=[{k:v for k,v in b.items() if k!='variant'} for b in page]
+        if compare and i in keep:
+            v=data['pages'][i][0]['variant']
+            mark=' (결재본에 들어간 판)' if i in chosen else ''
+            page.insert(0,{'kind':'note','text':f"◇ {v['group']} {v['name']} 판: {v['title']}{mark} — 비교용 줄이에요."})
+        pages.append(page)
+    out['pages']=pages
+    return out
+
+def compare_path(target,data):
+    n=max(len(o) for o in variant_groups(data).values())
+    word={2:'두',3:'세',4:'네'}.get(n,str(n))
+    target=Path(target);return target.with_name(f'{target.stem}_{word} 판 비교{target.suffix}')
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('input',type=Path);ap.add_argument('-o','--output',type=Path,required=True);args=ap.parse_args()
     try:
-        report=build(json.loads(args.input.read_text()),args.output,base=args.input.parent)
-        print(json.dumps({'file':report['file'],'package_checks':'passed','visual_review':'pending'},ensure_ascii=False))
+        data=json.loads(args.input.read_text())
+        validate(data)
+        report=build(pick_variants(data),args.output,base=args.input.parent)
+        result={'file':report['file'],'package_checks':'passed','visual_review':'pending'}
+        if variant_groups(data):
+            cmp=build(pick_variants(data,compare=True),compare_path(args.output,data),base=args.input.parent)
+            result['compare']=cmp['file']
+            result['variants']={g:[f"{v['name']}: {v['title']}" for _,v in o] for g,o in variant_groups(data).items()}
+        print(json.dumps(result,ensure_ascii=False))
     except (ValueError,KeyError,TypeError,IndexError,OSError,zipfile.BadZipFile) as e:
         print(f'만들지 못했어요. 입력 파일과 항목을 확인해 주세요: {e}',file=sys.stderr);return 1
     return 0
