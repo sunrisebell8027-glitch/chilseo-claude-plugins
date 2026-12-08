@@ -53,6 +53,7 @@ SCRIPTS = Path(__file__).resolve().parent
 SKILL = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 from import_fragment import Importer
+import forms
 DEFAULT_TEMPLATE = SKILL/'templates'/'chilseo_plan_template.hwpx'
 NS = {k: f'http://www.hancom.co.kr/hwpml/2011/{v}' for k,v in [('hp','paragraph'),('hh','head'),('hc','core')]}
 NS['opf']='http://www.idpf.org/2007/opf/'
@@ -98,8 +99,10 @@ def validate(data, masthead_text=None):
         raise ValueError('pages에는 비어 있지 않은 쪽 목록을 입력해 주세요')
     for page in data['pages']:
         for bi,block in enumerate(page):
-            if not isinstance(block,dict) or block.get('kind') not in ('heading','subheading','text','note','table','copy'):
+            if not isinstance(block,dict) or block.get('kind') not in ('heading','subheading','text','note','table','copy','form'):
                 raise ValueError('각 블록의 kind를 확인해 주세요')
+            if block['kind']=='form':
+                forms.validate(block)
             if 'variant' in block:
                 v=block['variant']
                 if bi!=0:
@@ -124,6 +127,7 @@ def validate(data, masthead_text=None):
                 if any(not isinstance(row,list) or len(row)!=len(widths) for row in rows): raise ValueError('Nonrectangular table: 표의 칸 수를 맞춰 주세요')
                 if align is not None and (not isinstance(align,list) or len(align)!=len(widths) or any(a not in ALIGN for a in align)):
                     raise ValueError('Invalid table column alignment: 표의 align을 확인해 주세요')
+            elif block['kind']=='form': pass
             elif not isinstance(block.get('text'),str): raise ValueError('각 글 블록에 text를 입력해 주세요')
     style=data.get('section_style','box')
     if style not in SECTION_STYLES:
@@ -185,7 +189,7 @@ def validate(data, masthead_text=None):
                 align=block.get('align')
                 if align is not None and (len(align)!=len(widths) or any(a not in ALIGN for a in align)):
                     raise ValueError('Invalid table column alignment')
-            elif block['kind'] not in ('heading','subheading','text','note','copy'): raise ValueError('Unknown content block')
+            elif block['kind'] not in ('heading','subheading','text','note','copy','form'): raise ValueError('Unknown content block')
 
 # 절 제목 — 기본은 칠서초 근거형 양식의 제목 상자다: 짙은 회색 탭 안의 흰 로마숫자(Ⅰ)와
 # 회색 그러데이션 밑줄 위의 제목. 학교 계획서는 절 제목 자리가 두 갈래(로마숫자형은 표 안,
@@ -448,9 +452,12 @@ def build(data, target, base=None):
             # One empty line before each big number (after the first) and before 붙임.
             if bi>0 and (block['kind']=='heading' or (block['kind']=='text' and block['text'].startswith('붙임'))):
                 sec.append(ptext('','text'))
-            if block['kind']=='copy':
-                found=resolve_source(block['source'],base)
-                moved,summary=importer.bring({**block,'_path':found,'_strict':False})
+            if block['kind'] in ('copy','form'):
+                if block['kind']=='form':
+                    moved,summary=forms.bring_form(importer,block)
+                else:
+                    found=resolve_source(block['source'],base)
+                    moved,summary=importer.bring({**block,'_path':found,'_strict':False})
                 if moved and pi>0 and bi==0:moved[0].set('pageBreak','1')
                 for p in moved:sec.append(p)
                 copied.append(summary)

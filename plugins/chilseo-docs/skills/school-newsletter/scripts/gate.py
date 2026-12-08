@@ -9,7 +9,7 @@
   2. residue   미완성 자리표시자가 남았는지 (○○, ____, {{ }}, TODO, 예시 …)
   3. budget    예산표 합계 = 항목 합
   4. weekday   `2026. 8. 3.(월)` 의 요일이 실제 달력과 맞는지
-  5. attend    출석부 열 수 = 3 + 운영일수 + 2
+  5. attend    출석부 열 수 = 3 + 운영일수 + 뒤 칸(계·연락처 2 또는 비고 1)
   6. secnum    절 번호가 연속인지
   7. empty     필수 슬롯이 비었는지
 
@@ -234,23 +234,28 @@ def check_weekday(paras, tabs):
     return Finding("weekday", True, True, f"날짜 {tot}건 요일 일치")
 
 
+ATTEND_TAIL = ("계", "연락처", "비고")
+
+
 def check_attend(tabs, days=None):
-    """출석부: 열 = 3(번호·학반·성명) + 운영일수 + 2(계·연락처)."""
+    """출석부: 열 = 3(번호·학반·성명/이름) + 운영일수 + 뒤 칸(계·연락처 또는 비고)."""
     for t in tabs:
         g = _cellgrid(t)
         head = [g.get((1, c), "") or g.get((0, c), "") for c in range(t["cols"])]
-        if not ("성명" in head and any("출석" in x for x in
+        if not (("성명" in head or "이름" in head) and any("출석" in x for x in
                                        [g.get((0, c), "") for c in range(t["cols"])])):
             continue
         dcols = [h for h in head if re.match(r"\d{1,2}/\d{1,2}", h)]
         if days is not None and len(dcols) != days:
             return Finding("attend", False, True,
                            f"출석부 날짜열 {len(dcols)}개 ≠ 운영일수 {days}")
-        expect = 3 + len(dcols) + 2
+        tail = [h for h in head if h.replace(" ", "") in ATTEND_TAIL]
+        n_tail = len(tail) or 2
+        expect = 3 + len(dcols) + n_tail
         if t["cols"] != expect:
             return Finding("attend", False, True,
-                           f"출석부 열 {t['cols']} ≠ 3+{len(dcols)}+2={expect}")
-        return Finding("attend", True, True, f"출석부 {t['cols']}열 = 3+{len(dcols)}일+2 일치")
+                           f"출석부 열 {t['cols']} ≠ 3+{len(dcols)}+{n_tail}={expect}")
+        return Finding("attend", True, True, f"출석부 {t['cols']}열 = 3+{len(dcols)}일+{n_tail} 일치")
     return Finding("attend", True, True, "출석부 없음(건너뜀)")
 
 
