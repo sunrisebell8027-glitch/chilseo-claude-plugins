@@ -117,12 +117,110 @@ class CopyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '찾지 못했어요'):
                 build.build(data, Path(tmp) / 'x.hwpx', base=self.source.parent)
 
-    def test_copy_block_needs_source_and_from(self):
-        for bad in ({'kind': 'copy', 'from': '[붙임1]'}, {'kind': 'copy', 'source': 'a.hwpx'}):
+    def test_copy_block_needs_source(self):
+        for bad in ({'kind': 'copy', 'from': '[붙임1]'}, {'kind': 'copy', 'source': self.source.name, 'from': ' '}):
             data = copy.deepcopy(self.data); data['pages'].append([bad])
             with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp:
                 with self.assertRaises(ValueError):
                     build.build(data, Path(tmp) / 'x.hwpx', base=self.source.parent)
+
+    def test_copy_without_from_takes_whole_document(self):
+        data = copy.deepcopy(self.data)
+        data['pages'].append([{'kind': 'copy', 'source': self.source.name}])
+        with tempfile.TemporaryDirectory() as tmp:
+            report = build.build(data, Path(tmp) / '통째.hwpx', base=self.source.parent)
+        _, ssec, _ = parts(self.source)
+        self.assertEqual(report['copied'][0]['paragraphs'] >= len([p for p in ssec if ptext(p).strip()]) - 1, True)
+        self.assertIsNone(report['copied'][0]['from'])
+
+    def test_replace_pair_may_be_found_in_another_block_of_same_source(self):
+        data = copy.deepcopy(self.data)
+        pair = [['2026. 12. 7.(월)', '2027. 1. 11.(월)']]
+        data['pages'].append([{'kind': 'copy', 'source': self.source.name, 'from': '5. 예산', 'replace': pair}])
+        data['pages'].append([{'kind': 'copy', 'source': self.source.name, 'from': '4. 세부 운영 내용',
+                               'to': '5. 예산', 'replace': pair}])
+        with tempfile.TemporaryDirectory() as tmp:
+            report = build.build(data, Path(tmp) / '나눔.hwpx', base=self.source.parent)
+        counts = [c['replaced'][0]['count'] for c in report['copied']]
+        self.assertEqual(counts[0], 0); self.assertGreater(counts[1], 0)
+
+
+class VariantTests(unittest.TestCase):
+    """가정통신문처럼 두 판(가: 작년 양식 그대로, 나: 통신문 스킬판)을 함께 만드는 쪽."""
+
+    def setUp(self):
+        self.data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+        self.data['pages'] += [
+            [{'kind': 'text', 'text': '붙임 2. 가판 글', 'variant': {'group': '가정통신문', 'name': '가', 'title': '작년 양식 그대로'}}],
+            [{'kind': 'text', 'text': '붙임 2. 나판 글', 'variant': {'group': '가정통신문', 'name': '나', 'title': '통신문 스킬판'}}],
+        ]
+
+    def texts(self, path):
+        _, sec, _ = parts(path)
+        return [ptext(p) for p in sec.findall('hp:p', NS)]
+
+    def test_main_keeps_default_and_compare_keeps_all(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            main = Path(tmp) / '계획.hwpx'
+            build.build(build.pick_variants(self.data), main)
+            cmp = build.compare_path(main, self.data)
+            build.build(build.pick_variants(self.data, compare=True), cmp)
+            self.assertEqual(cmp.name, '계획_두 판 비교.hwpx')
+            m, c = ' '.join(self.texts(main)), self.texts(cmp)
+        self.assertIn('가판 글', m); self.assertNotIn('나판 글', m); self.assertNotIn('◇', m)
+        joined = ' '.join(c)
+        self.assertIn('가판 글', joined); self.assertIn('나판 글', joined)
+        marks = [t for t in c if t.startswith('◇')]
+        self.assertEqual(len(marks), 2)
+        self.assertIn('결재본에 들어간 판', marks[0]); self.assertNotIn('결재본에 들어간 판', marks[1])
+
+    def test_default_picks_second(self):
+        self.data['pages'][-1][0]['variant']['default'] = True
+        m = build.pick_variants(self.data)
+        flat = [b.get('text', '') for page in m['pages'] for b in page]
+        self.assertIn('붙임 2. 나판 글', flat); self.assertNotIn('붙임 2. 가판 글', flat)
+        self.assertFalse(any('variant' in b for page in m['pages'] for b in page))
+
+    def test_bad_variants_stop(self):
+        one = copy.deepcopy(self.data); one['pages'].pop()
+        two = copy.deepcopy(self.data)
+        for page in two['pages'][-2:]: page[0]['variant']['default'] = True
+        for bad in (one, two):
+            with self.subTest(n=len(bad['pages'])), self.assertRaises(ValueError):
+                build.pick_variants(bad)
+        late = copy.deepcopy(self.data)
+        late['pages'][-1].insert(0, {'kind': 'text', 'text': '앞 글'})
+        with self.assertRaisesRegex(ValueError, '첫 블록'):
+            build.validate(late)
+
+    def test_no_variant_data_is_unchanged(self):
+        data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+        self.assertIs(build.pick_variants(data), data)
+
+
+class CopyDocTests(unittest.TestCase):
+    """작년 안내장을 양식 그대로 두고 글만 바꿔 단독 파일로 저장(copy_doc.py)."""
+
+    def test_replace_keeps_tables_and_stops_on_missing(self):
+        import copy_doc
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / '작년.hwpx'
+            build.build(json.loads(EXAMPLE.read_text(encoding='utf-8')), src)
+            out = Path(tmp) / '올해.hwpx'
+            counts = copy_doc.copy_doc(src, out, [['2026. 12. 7.(월)', '2027. 1. 11.(월)']])
+            self.assertGreater(counts[0]['count'], 0)
+            _, s1, n1 = parts(src); _, s2, n2 = parts(out)
+            self.assertEqual(n1, n2)
+            self.assertEqual(len(list(s1.iter('{%s}tbl' % NS['hp']))), len(list(s2.iter('{%s}tbl' % NS['hp']))))
+            body = ' '.join(ptext(p) for p in s2)
+            self.assertIn('2027. 1. 11.(월)', body); self.assertNotIn('2026. 12. 7.(월)', body)
+            fs, blocked = gate.run(out)
+            self.assertFalse([f for f in blocked if f.name in ('open', 'residue')])
+            with self.assertRaisesRegex(ValueError, '찾지 못했어요'):
+                copy_doc.copy_doc(src, Path(tmp) / 'x.hwpx', [['없는 글', '새 글']])
+            self.assertFalse((Path(tmp) / 'x.hwpx').exists())
+            with self.assertRaisesRegex(ValueError, '덮어쓰지'):
+                copy_doc.copy_doc(src, src, [['2026', '2027']])
 
 
 if __name__ == '__main__':

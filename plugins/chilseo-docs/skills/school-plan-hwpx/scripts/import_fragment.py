@@ -76,10 +76,13 @@ class Fragment:
         self.paras = [p for n in names for p in E.fromstring(self.parts[n])]
         self.maps = {}
 
-    def select(self, start, end=None):
-        """start로 시작하는 문단부터 end로 시작하는 문단 앞까지(end가 없으면 끝까지)."""
+    def select(self, start=None, end=None):
+        """start로 시작하는 문단부터 end로 시작하는 문단 앞까지(end가 없으면 끝까지).
+        start가 없으면 문서 처음부터(가정통신문 한 장을 통째로 옮길 때)."""
         texts = [para_text(p) for p in self.paras]
-        hits = [i for i, t in enumerate(texts) if t.startswith(start)]
+        hits = [0] if not start else [i for i, t in enumerate(texts) if t.startswith(start)]
+        if not self.paras:
+            raise ValueError(f'견본에 옮길 문단이 없어요: {self.path.name}')
         if not hits:
             raise ValueError(f'견본에서 "{start}"로 시작하는 문단을 찾지 못했어요: {self.path.name}')
         if len(hits) > 1:
@@ -217,7 +220,7 @@ class Importer:
     def bring(self, block):
         """copy 블록 하나 → 새 문서에 넣을 문단 목록과 검토용 요약."""
         src = self.source(block['_path'])
-        paras = src.select(block['from'], block.get('to'))
+        paras = src.select(block.get('from'), block.get('to'))
         for p in paras:
             self._strip_section(p)
         idmap = {}
@@ -241,10 +244,10 @@ class Importer:
             for el in p.iter():
                 if el.get('beginIDRef') in idmap:
                     el.set('beginIDRef', idmap[el.get('beginIDRef')])
-        replaced = self.replace(paras, block.get('replace') or [])
+        replaced = self.replace(paras, block.get('replace') or [], strict=block.get('_strict', True))
         cleared = self.clear(paras, block.get('clear') or [])
         text = [para_text(p) for p in paras]
-        return paras, {'from': block['from'], 'to': block.get('to'), 'source': src.path.name,
+        return paras, {'from': block.get('from'), 'to': block.get('to'), 'source': src.path.name,
                        'paragraphs': len(paras), 'replaced': replaced, 'cleared_cells': cleared,
                        'text': [t for t in text if t]}
 
@@ -271,7 +274,7 @@ class Importer:
                     segs.append((child, 'tail'))
         return segs
 
-    def replace(self, paras, pairs):
+    def replace(self, paras, pairs, strict=True):
         counts = []
         allp = [x for p in paras for x in p.iter(q('hp:p'))]
         for pair in pairs:
@@ -281,7 +284,7 @@ class Importer:
             n = 0
             for p in allp:
                 n += self._replace_in(p, old, new)
-            if n == 0:
+            if n == 0 and strict:
                 raise ValueError(f'견본 붙임에서 바꿀 글 "{old}"을(를) 찾지 못했어요. 견본의 글자를 그대로 적어 주세요')
             counts.append({'old': old, 'new': new, 'count': n})
         return counts
