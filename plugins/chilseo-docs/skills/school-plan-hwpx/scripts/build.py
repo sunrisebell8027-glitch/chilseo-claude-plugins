@@ -129,6 +129,8 @@ def validate(data, masthead_text=None):
                     raise ValueError('Invalid table column alignment: 표의 align을 확인해 주세요')
             elif block['kind']=='form': pass
             elif not isinstance(block.get('text'),str): raise ValueError('각 글 블록에 text를 입력해 주세요')
+    if data.get('title_lines') not in (None,1,2):
+        raise ValueError('title_lines는 1(한 줄) 또는 2(두 줄)로 적어 주세요. 빼면 길이를 보고 정해요')
     style=data.get('section_style','box')
     if style not in SECTION_STYLES:
         raise ValueError('section_style은 "box"(근거형 제목 상자) 또는 "line"(글 한 줄) 가운데 하나로 써 주세요')
@@ -263,19 +265,59 @@ CELL_LINE_SPACING='130'
 # Wrapped "가. …" lines start under the text, not under the marker.
 # 표지 뒤 빈칸은 고정폭 빈칸(양쪽 정렬에도 늘지 않는다)으로 쓰고, 내어쓰기는 표지 글자 폭 +
 # 고정폭 빈칸 폭으로 잰다. 보통 빈칸은 양쪽 정렬 때 줄마다 늘어나서 둘째 줄과 어긋난다.
+SPACE_EM=0.5   # 보통 빈칸 폭(em): 한/글 2022 쪽 그림 300dpi에서 가) 앞 네 칸 = 92px = 4×0.5em
 HANG_MARK=re.compile(r'^(?P<mark>[가-하]\.|\d+\)|\(\d+\)|[가-하]\))\s+')
 # 글자 폭(글자 크기 대비). 한컴산뜻돋움은 글꼴 파일에서 잰 값, 나머지는 보통 값.
 # 고정폭 빈칸(' ')은 그 글꼴 빈칸 폭과 같다 — 한/글 2022로 쪽 그림을 뽑아 둘째 줄과 첫 줄
 # 글 시작이 같은 픽셀에 서는 것을 확인했다(2026-12-08).
-FONT_ADVANCE={'한컴산뜻돋움':{'hangul':0.932,'.':0.297,')':0.446,'(':0.446,'digit':0.583,' ':0.264}}
-DEFAULT_ADVANCE={'hangul':1.0,'.':0.3,')':0.4,'(':0.4,'digit':0.55,' ':0.3}
+# ' ': 고정폭 빈칸(글머리 뒤), 'space': 보통 빈칸(1) 앞 들여쓰기). 한/글 쪽 그림에서 잰 값.
+FONT_ADVANCE={'한컴산뜻돋움':{'hangul':0.932,'.':0.297,')':0.446,'(':0.446,'digit':0.583,' ':0.264,'space':SPACE_EM}}
+DEFAULT_ADVANCE={'hangul':1.0,'.':0.3,')':0.4,'(':0.4,'digit':0.55,' ':0.3,'space':0.5}
 NOTE_LEAD='  ' # ※ 줄은 앞에 빈칸 두 개(2026-12-08 선생님 요청)
 
-def mark_width(mark,face,size_pt):
-    """'가.' 같은 표지와 고정폭 빈칸의 폭(HWPUNIT, 1pt=100)."""
+TITLE_ONE_PT=18          # 한 줄 제목 글자 크기(두 줄일 때는 16pt)
+TITLE_BOX_WIDTH=47622-2*141   # 제목 칸 너비 - 안쪽 여백(HWPUNIT)
+TITLE_FIT=0.92                # 글자 폭 어림의 오차를 생각해 칸의 92%까지만 한 줄로 본다
+LATIN_ADVANCE={'upper':0.64,'lower':0.52,'·':0.30,'~':0.60,'-':0.36,',':0.28}
+
+def text_width(text,face,size_pt,bold=False):
+    """글 한 줄의 어림 폭(HWPUNIT). 한글·숫자·빈칸은 FONT_ADVANCE, 영문은 LATIN_ADVANCE."""
+    adv=FONT_ADVANCE.get(face,DEFAULT_ADVANCE);em=0.0
+    for ch in text:
+        if '가'<=ch<='힣':em+=adv['hangul']
+        elif ch.isdigit():em+=adv['digit']
+        elif ch in adv:em+=adv[ch]
+        elif ch.isascii() and ch.isupper():em+=LATIN_ADVANCE['upper']
+        elif ch.isascii() and ch.islower():em+=LATIN_ADVANCE['lower']
+        else:em+=LATIN_ADVANCE.get(ch,0.5)
+    return round(em*size_pt*100*(1.03 if bold else 1))
+
+def title_lines(title,face,force=None):
+    """제목 줄 목록. 한 줄(18pt)이 칸에 들면 한 줄, 아니면 두 줄(16pt).
+    두 줄로 나눌 자리는 원고의 줄바꿈(\\n), 없으면 가운데에 가까운 빈칸.
+    force: 1 또는 2로 줄 수를 정한다(JSON의 title_lines)."""
+    parts=[x.strip() for x in title.split('\n') if x.strip()]
+    one=' '.join(parts)
+    if force==1:return [one]
+    if force!=2 and text_width(one,face,TITLE_ONE_PT,bold=True)<=TITLE_BOX_WIDTH*TITLE_FIT:return [one]
+    if len(parts)>=2:return [' '.join(parts[:-1]),parts[-1]] if len(parts)>2 else parts
+    spaces=[i for i,ch in enumerate(one) if ch==' ']
+    if not spaces:return [one]
+    cut=min(spaces,key=lambda i:abs(i-len(one)/2))
+    return [one[:cut],one[cut+1:]]
+
+def mark_lead(mark):
+    """글머리 앞 빈칸 수: 가. 0, 1) 2, 가) 4, (1) 6."""
+    if re.fullmatch(r'\d+\)',mark):return 2
+    if re.fullmatch(r'[가-하]\)',mark):return 4
+    if re.fullmatch(r'\(\d+\)',mark):return 6
+    return 0
+
+def mark_width(mark,face,size_pt,lead=0):
+    """앞 보통 빈칸(lead개) + '가.' 같은 표지 + 고정폭 빈칸의 폭(HWPUNIT, 1pt=100)."""
     adv=FONT_ADVANCE.get(face,DEFAULT_ADVANCE)
     em=sum(adv['hangul'] if '가'<=ch<='힣' else adv['digit'] if ch.isdigit() else adv.get(ch,0.5) for ch in mark)
-    return round((em+adv[' '])*size_pt*100)
+    return round((em+adv[' ']+lead*adv.get('space',0.5))*size_pt*100)
 def cell_border(ri,ci,ncols,nrows=None):
     """Return (left, right, top, bottom, fill) for a cell by its position.
     Each side is (type, width, color). nrows=None: the last row is unknown."""
@@ -311,7 +353,7 @@ def build(data, target, base=None):
         for c in el.findall('hh:bold',NS):el.remove(c)
         if bold:E.SubElement(el,q('hh:bold'))
         styles.append(el);styles.set('itemCnt',str(len(styles)));return i
-    chars={k:char(s,b) for k,s,b in [('heading',14,True),('subheading',12,False),('text',11,False),('note',10,False),('cell',10,False),('cellhead',10,True),('title',16,True)]}
+    chars={k:char(s,b) for k,s,b in [('heading',14,True),('subheading',12,False),('text',11,False),('note',10,False),('cell',10,False),('cellhead',10,True),('title',16,True),('title1',TITLE_ONE_PT,True),('formlabel',11,True),('formtitle',16,True)]}
     def para_style(base='0',center=False,heading=False):
         el=copy.deepcopy(paras.find(f"hh:paraPr[@id='{base}']",NS));i=str(max(int(x.get('id')) for x in paras)+1);el.set('id',i)
         el.find('hh:align',NS).set('horizontal','CENTER' if center else 'JUSTIFY')
@@ -332,7 +374,7 @@ def build(data, target, base=None):
         return hit.get('face') if hit is not None else ''
     face=body_face();hangs={}
     def hang_style(mark):
-        width=mark_width(mark,face,11)
+        width=mark_width(mark,face,11,lead=mark_lead(mark))
         if width not in hangs:
             i=para_style()
             for margin in paras.find(f"hh:paraPr[@id='{i}']",NS).findall('.//hh:margin',NS):
@@ -370,17 +412,36 @@ def build(data, target, base=None):
         run=E.SubElement(p,q('hp:run'),charPrIDRef=chars[kind])
         t=E.SubElement(run,q('hp:t'))
         if hang:
-            t.text=hang['mark'];E.SubElement(t,q('hp:fwSpace')).tail=text[hang.end():]
+            # 1)부터는 앞에 빈칸 두 개씩 더 들인다(가. → 1) 두 칸 → 가) 네 칸 → (1) 여섯 칸). 2026-12-09 선생님 요청.
+            # ※ 줄과 같은 보통 빈칸이다. 내어쓰기 폭(hang_style)에 함께 들어가 둘째 줄이 글 첫머리에 맞는다.
+            t.text=' '*mark_lead(hang['mark'])+hang['mark'];E.SubElement(t,q('hp:fwSpace')).tail=text[hang.end():]
         else:t.text=text
         return p
     # Preserve school masthead, decorative title table and emblem; discard the samples.
     for child in list(sec)[3:]:sec.remove(child)
     titlep=sec[1].findall('.//hp:tr',NS)[1].find('hp:tc/hp:subList/hp:p',NS)
     for child in list(titlep):titlep.remove(child)
-    r=E.SubElement(titlep,q('hp:run'),charPrIDRef=chars['title']);tt=E.SubElement(r,q('hp:t'))
-    # A newline in the title becomes a Hangul line break.
-    first,*rest=data['title'].split('\n');tt.text=first
-    for line in rest:E.SubElement(tt,q('hp:lineBreak')).tail=line
+    # 제목은 한 줄(18pt)이 기본이고, 칸에 다 들지 않을 때만 두 줄(16pt)로 쓴다(2026-12-09 선생님 요청).
+    lines=title_lines(data['title'],face,data.get('title_lines'))
+    r=E.SubElement(titlep,q('hp:run'),charPrIDRef=chars['title1' if len(lines)==1 else 'title']);tt=E.SubElement(r,q('hp:t'))
+    tt.text=lines[0]
+    for line in lines[1:]:E.SubElement(tt,q('hp:lineBreak')).tail=line
+    def unify_form(moved):
+        """지도일지·출석부의 글꼴·크기·색을 계획서 본문 표와 같게 맞춘다(2026-12-09 선생님 요청).
+        견본은 함초롬바탕·한양중고딕·맑은 고딕, 파란 기울임 글씨가 섞여 있었다. 칸 크기·선은 그대로 둔다.
+        붙임 줄은 11pt 굵게, 제목은 16pt 굵게, 큰 표 머리 줄은 10pt 굵게, 나머지 칸은 10pt."""
+        for p in moved:
+            if p.find('.//hp:tbl',NS) is None:
+                txt=''.join(p.itertext()).strip()
+                if not txt:continue
+                cid=chars['formlabel'] if txt.startswith('[붙임') or txt.startswith('붙임') else chars['formtitle']
+                for r in p.iter(q('hp:run')):r.set('charPrIDRef',cid)
+                continue
+            for tbl in p.iter(q('hp:tbl')):
+                main=any(w in ''.join(tbl.itertext()).replace(' ','') for w in ('지도내용','출석확인란'))
+                for tc in tbl.iter(q('hp:tc')):
+                    head=main and tc.find('hp:cellAddr',NS).get('rowAddr')=='0'
+                    for r in tc.iter(q('hp:run')):r.set('charPrIDRef',chars['cellhead' if head else 'cell'])
     # The template has a reusable table shell; reproduce its borders/margins.
     def table(block):
         p=copy.deepcopy(table_template);p.set('id',pid());p.set('paraPrIDRef',pst['text'])
@@ -492,6 +553,7 @@ def build(data, target, base=None):
             if block['kind'] in ('copy','form'):
                 if block['kind']=='form':
                     moved,summary=forms.bring_form(importer,block)
+                    unify_form(moved)
                 else:
                     found=resolve_source(block['source'],base)
                     moved,summary=importer.bring({**block,'_path':found,'_strict':False})
