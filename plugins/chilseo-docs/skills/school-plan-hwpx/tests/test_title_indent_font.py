@@ -80,6 +80,25 @@ class TitleIndentFontTests(unittest.TestCase):
         self.assertFalse(any(s[2] for s in seen))
         self.assertEqual({s[3] for s in seen}, {'1000'})
 
+    def test_form_outer_border_is_half_mm_on_all_sides(self):
+        head, sec = self.build(self.data)
+        bfs = {b.get('id'): b for b in head.iter('{%s}borderFill' % NS['hh'])}
+        checked = 0
+        for tbl in sec.iter('{%s}tbl' % NS['hp']):
+            if not any(w in ''.join(tbl.itertext()).replace(' ', '') for w in ('지도내용', '출석확인란')):
+                continue
+            nr, nc = int(tbl.get('rowCnt')), int(tbl.get('colCnt'))
+            for tc in tbl.findall('hp:tr/hp:tc', NS):
+                a, sp = tc.find('hp:cellAddr', NS), tc.find('hp:cellSpan', NS)
+                r, c = int(a.get('rowAddr')), int(a.get('colAddr'))
+                b = bfs[tc.get('borderFillIDRef')]
+                w = lambda side: b.find('hh:' + side, NS).get('width')
+                if r + int(sp.get('rowSpan')) == nr: self.assertEqual(w('bottomBorder'), '0.5 mm', (r, c)); checked += 1
+                if r == 0: self.assertEqual(w('topBorder'), '0.5 mm')
+                if c == 0: self.assertEqual(w('leftBorder'), '0.5 mm')
+                if c + int(sp.get('colSpan')) == nc: self.assertEqual(w('rightBorder'), '0.5 mm')
+        self.assertGreater(checked, 3)
+
 
 if __name__ == '__main__':
     unittest.main()

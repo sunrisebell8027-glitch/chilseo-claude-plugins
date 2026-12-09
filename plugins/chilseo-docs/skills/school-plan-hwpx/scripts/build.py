@@ -275,6 +275,7 @@ FONT_ADVANCE={'한컴산뜻돋움':{'hangul':0.932,'.':0.297,')':0.446,'(':0.446
 DEFAULT_ADVANCE={'hangul':1.0,'.':0.3,')':0.4,'(':0.4,'digit':0.55,' ':0.3,'space':0.5}
 NOTE_LEAD='  ' # ※ 줄은 앞에 빈칸 두 개(2026-12-08 선생님 요청)
 
+FORM_OUTER='0.5 mm'      # 지도일지·출석부 큰 표 바깥 테두리
 TITLE_ONE_PT=18          # 한 줄 제목 글자 크기(두 줄일 때는 16pt)
 TITLE_BOX_WIDTH=47622-2*141   # 제목 칸 너비 - 안쪽 여백(HWPUNIT)
 TITLE_FIT=0.92                # 글자 폭 어림의 오차를 생각해 칸의 92%까지만 한 줄로 본다
@@ -426,6 +427,18 @@ def build(data, target, base=None):
     r=E.SubElement(titlep,q('hp:run'),charPrIDRef=chars['title1' if len(lines)==1 else 'title']);tt=E.SubElement(r,q('hp:t'))
     tt.text=lines[0]
     for line in lines[1:]:E.SubElement(tt,q('hp:lineBreak')).tail=line
+    edges={}
+    def edge_fill(bf,sides):
+        """borderFill bf를 본떠 sides 면만 FORM_OUTER(0.5mm 검정 실선)로 바꾼 새 borderFill id."""
+        key=(bf,sides)
+        if key in edges:return edges[key]
+        src=fills.find(f"hh:borderFill[@id='{bf}']",NS)
+        el=copy.deepcopy(src);i=str(max(int(x.get('id')) for x in fills)+1);el.set('id',i)
+        for tag in ('leftBorder','rightBorder','topBorder','bottomBorder'):
+            side=el.find('hh:'+tag,NS)
+            if tag in sides:
+                side.set('type','SOLID');side.set('width',FORM_OUTER);side.set('color','#000000')
+        fills.append(el);fills.set('itemCnt',str(len(fills)));edges[key]=i;return i
     def unify_form(moved):
         """지도일지·출석부의 글꼴·크기·색을 계획서 본문 표와 같게 맞춘다(2026-12-09 선생님 요청).
         견본은 함초롬바탕·한양중고딕·맑은 고딕, 파란 기울임 글씨가 섞여 있었다. 칸 크기·선은 그대로 둔다.
@@ -439,9 +452,18 @@ def build(data, target, base=None):
                 continue
             for tbl in p.iter(q('hp:tbl')):
                 main=any(w in ''.join(tbl.itertext()).replace(' ','') for w in ('지도내용','출석확인란'))
+                nrows,ncols=int(tbl.get('rowCnt')),int(tbl.get('colCnt'))
                 for tc in tbl.iter(q('hp:tc')):
                     head=main and tc.find('hp:cellAddr',NS).get('rowAddr')=='0'
                     for r in tc.iter(q('hp:run')):r.set('charPrIDRef',chars['cellhead' if head else 'cell'])
+                    if main and tc.getparent().getparent() is tbl:
+                        # 바깥 테두리는 네 면 모두 0.5mm(2026-12-09 선생님 수정본). 줄을 늘이면 가운데 줄을
+                        # 복제해 맨 아래 선이 0.12mm로 남던 것을 고친다.
+                        a=tc.find('hp:cellAddr',NS);sp=tc.find('hp:cellSpan',NS)
+                        r0,c0=int(a.get('rowAddr')),int(a.get('colAddr'))
+                        sides={k for k,on in (('leftBorder',c0==0),('rightBorder',c0+int(sp.get('colSpan'))==ncols),
+                                              ('topBorder',r0==0),('bottomBorder',r0+int(sp.get('rowSpan'))==nrows)) if on}
+                        tc.set('borderFillIDRef',edge_fill(tc.get('borderFillIDRef'),frozenset(sides)))
     # The template has a reusable table shell; reproduce its borders/margins.
     def table(block):
         p=copy.deepcopy(table_template);p.set('id',pid());p.set('paraPrIDRef',pst['text'])
