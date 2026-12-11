@@ -320,6 +320,19 @@ def check(data):
         add('V2-5', '붙임', 'warn' if missing else 'ok',
             f'아직 없는 붙임: {", ".join(missing)}' if missing else f'붙임 {len(atts)}건이 준비됐어요')
 
+    # C6 수당 지급 증빙: 강사료·지도수당을 주는 품의는 지도일지·출석부를 붙임으로 이어서 단다(2026-12-08 선생님 요청)
+    if re.search(r'수당|강사료|강사비', data['title']) and re.search(r'지급|지출', data['title']):
+        names = [a['name'] for a in atts]
+        pos = {k: [i for i, n in enumerate(names) if re.search(pat, n.replace(' ', ''))]
+               for k, pat in (('지도일지', r'지도일지|수업일지'), ('출석부', r'출석부'))}
+        missing = [k for k, v in pos.items() if not v]
+        if missing:
+            add('C6', '수당 증빙', 'fail', f'수당 지급 품의에는 {"·".join(missing)}를 붙임으로 꼭 달아요(붙임 1·2처럼 이어서)')
+        elif not any(abs(i - j) == 1 for i in pos['지도일지'] for j in pos['출석부']):
+            add('C6', '수당 증빙', 'fail', '지도일지와 출석부는 붙임 1·2처럼 이어서 달아요')
+        else:
+            add('C6', '수당 증빙', 'ok', '지도일지·출석부를 이어서 붙였어요')
+
     # 남은 [확인 필요]
     page_text = json.dumps(data, ensure_ascii=False)
     n_confirm = page_text.count(CONFIRM)
