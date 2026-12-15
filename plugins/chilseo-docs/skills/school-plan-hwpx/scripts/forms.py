@@ -8,6 +8,7 @@
 협의회비를 쓰는 계획의 협의록·참석자 명부 양식은 칠서초 선생님이 한글에서 고친 워크숍 계획서
 (2026-12-15)의 붙임 2·3이다. `templates/forms/chilseo_minutes_roster.hwpx`에 두 쪽만 담아 두었다.
 표 선·칸·글꼴은 그대로 두고 협의회명·일시·장소·안건 칸과 명부 칸 수만 바꾼다.
+입력에 없는 장소·안건은 짐작해 채우지 않고 `[확인 필요]`로 둔다(2026-12-15 선생님).
 
 계획 JSON 블록:
   {"kind": "form", "form": "log", "label": "[붙임1] 영어캠프 지도일지",
@@ -42,6 +43,7 @@ NAMES = {'지도일지': 'log', '수업일지': 'log', '수업 일지': 'log',
          '협의록': 'minutes', '참석자 명부': 'roster', '참석자명부': 'roster', '명부': 'roster',
          '협의회 명부': 'roster'}
 MEETING_KEYS = ('minutes', 'roster')
+CHECK = '[확인 필요]'   # 입력에 없는 값 — 짐작해 채우지 않는다
 MAX_LOG_ROWS = 24      # A4 한 쪽에 드는 지도일지 줄(견본은 20줄)
 MAX_ATT_ROWS = 25      # 출석부 학생 줄
 MAX_DATES = 10
@@ -69,7 +71,7 @@ def validate(block):
                 raise ValueError(f'{"협의록" if key == "minutes" else "참석자 명부"} form에 '
                                  f'{"협의회명(name)" if k == "name" else "일시(date)"}을 적어 주세요')
         if not isinstance(block.get('place', ''), str):
-            raise ValueError('장소(place)는 글자로 적어 주세요. 모르면 빼요(빈칸으로 나와요)')
+            raise ValueError(f'장소(place)는 글자로 적어 주세요. 정해지지 않았으면 빼요({CHECK}로 나와요)')
         if key == 'minutes':
             agenda = block.get('agenda', [])
             if not isinstance(agenda, list) or not all(isinstance(a, str) for a in agenda):
@@ -288,6 +290,12 @@ def _set_title(paras, title):
         paras.remove(tps[1])
 
 
+def given(block, key):
+    """입력에 적힌 값(앞뒤 빈칸 뺌). 없거나 비었으면 None — 다른 칸에서 짐작해 오지 않는다."""
+    v = block.get(key)
+    return v.strip() if isinstance(v, str) and v.strip() else None
+
+
 def agenda_lines(agenda):
     """안건 앞에 1. 2. 번호를 단다(이미 번호가 있으면 그대로)."""
     return [a.strip() if re.match(r'\d+\.\s', a.strip()) else f'{i}. {a.strip()}'
@@ -301,6 +309,8 @@ def fill_minutes(paras, block):
     tbl = _main_table(paras, '협의회명')
     no = block.get('_roster_no')
     agenda = agenda_lines(block.get('agenda', []))
+    place = given(block, 'place')
+    to_check = [k for k, v in (('장소', place), ('협의 안건', agenda)) if not v]
     for tr in tbl.findall('hp:tr', NS):
         tcs = tr.findall('hp:tc', NS)
         if len(tcs) < 2:
@@ -312,26 +322,27 @@ def fill_minutes(paras, block):
         elif head == '일시':
             set_text(body, block['date'])
         elif head == '장소':
-            set_text(body, block.get('place', ''))
+            set_text(body, place or CHECK)
         elif head == '참석인원':
             set_text(body, f'명(붙임 {no} 참석자 명부 참고)' if no else '명(참석자 명부 참고)')
         elif head == '협의안건':
-            set_lines(body, agenda)
+            set_lines(body, agenda or [CHECK])
             # 견본 칸은 네 줄 높이. 줄이 늘면 칸도 키운다(한 줄 ≈ 1600).
             if len(agenda) > 4:
                 extra = (len(agenda) - 4) * 1600
                 for tc in tcs:
                     _sz(tc).set('height', str(int(_sz(tc).get('height')) + extra))
     _resize_table(tbl)
-    return {'form': 'minutes', 'name': block['name'], 'agenda': len(agenda), 'roster_no': no}
+    return {'form': 'minutes', 'name': block['name'], 'agenda': len(agenda), 'roster_no': no, 'to_check': to_check}
 
 
 def fill_roster(paras, block):
     """참석자 명부: 제목·가나다 줄을 채우고 칸 수(seats)에 맞춰 줄을 늘이거나 줄인다.
     칸은 연번·부서(직위)·성명·서명을 두 벌 나란히 둔다(왼쪽 1~n, 오른쪽 n+1~)."""
     _set_title(paras, block['title'])
+    place = given(block, 'place')
     lines = {'가.': f"가. 협의회명: {block['name']}", '나.': f"나. 일시: {block['date']}",
-             '다.': f"다. 장소: {block.get('place', '')}".rstrip()}
+             '다.': f"다. 장소: {place or CHECK}"}
     for p in paras:
         if p.find('.//hp:tbl', NS) is not None:
             break
@@ -358,7 +369,8 @@ def fill_roster(paras, block):
                 set_text(tc, '')
         tbl.append(tr)
     _resize_table(tbl)
-    return {'form': 'roster', 'name': block['name'], 'seats': seats, 'rows': n}
+    return {'form': 'roster', 'name': block['name'], 'seats': seats, 'rows': n,
+            'to_check': [] if place else ['장소']}
 
 
 FILL = {'log': fill_log, 'attendance': fill_attendance, 'minutes': fill_minutes, 'roster': fill_roster}

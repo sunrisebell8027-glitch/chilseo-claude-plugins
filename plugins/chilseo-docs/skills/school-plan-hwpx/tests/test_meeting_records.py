@@ -156,7 +156,7 @@ class MeetingBuildTests(unittest.TestCase):
         text = [''.join(p.itertext()).strip() for p in sec]
         self.assertIn('운영 협의회 협의록', text)
         self.assertNotIn('2026. 겨울 독서 주간', text)     # 둘째 제목 줄은 빠진다
-        self.assertIn('다. 장소:', text)
+        self.assertIn('다. 장소: [확인 필요]', text)          # 빈 장소는 짐작하지 않는다
         minutes = next(t for t in ts if '협의회명' in ''.join(t.itertext()))
         agenda = next(v for v in cells(minutes).values() if v and v[0].startswith('1. 안건'))
         self.assertEqual(agenda[-1], '6. 안건 6')
@@ -168,6 +168,32 @@ class MeetingBuildTests(unittest.TestCase):
             heights = sum(max(int(tc.find('hp:cellSz', NS).get('height')) for tc in tr.findall('hp:tc', NS))
                           for tr in t.findall('hp:tr', NS))
             self.assertEqual(int(t.find('hp:sz', NS).get('height')), heights)
+
+
+    def test_missing_place_and_agenda_are_marked_not_guessed(self):
+        """정해지지 않은 장소·안건은 '[확인 필요]'. 본문의 다른 장소를 옮겨 오지 않는다(2026-12-15 선생님)."""
+        m = {k: v for k, v in MINUTES.items() if k not in ('place', 'agenda')}
+        r = {k: v for k, v in ROSTER.items() if k != 'place'}
+        data = fee_plan()
+        data['pages'][0].append({'kind': 'text', 'text': '라. 장소: 도서실'})   # 본문에 다른 장소가 있어도
+        data['pages'] += [[m], [r]]
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        out = Path(tmp.name) / '계획.hwpx'
+        report = build.build(data, out, base=EXAMPLE.parent)
+        sec, ts = tables(out)
+        text = [''.join(p.itertext()).strip() for p in sec]
+        self.assertIn('다. 장소: [확인 필요]', text)
+        minutes = next(t for t in ts if '협의회명' in ''.join(t.itertext()))
+        c = cells(minutes)
+        heads = {''.join(c[(r_, 0)]).replace(' ', ''): r_ for r_ in range(int(minutes.get('rowCnt')))}
+        self.assertEqual(c[(heads['장소'], 1)], ['[확인 필요]'])
+        self.assertEqual(c[(heads['협의안건'], 1)], ['[확인 필요]'])
+        self.assertNotIn('도서실', ''.join(minutes.itertext()))
+        checks = {x['form']: x['to_check'] for x in report['copied'] if x.get('form') in ('minutes', 'roster')}
+        self.assertEqual(checks, {'minutes': ['장소', '협의 안건'], 'roster': ['장소']})
+        for blank in ('', '   '):
+            out2, rep2 = self.build_with([dict(MINUTES, place=blank)], [dict(ROSTER, place=blank)])
+            self.assertIn('다. 장소: [확인 필요]', [''.join(p.itertext()).strip() for p in tables(out2)[0]])
 
 
 if __name__ == '__main__':
