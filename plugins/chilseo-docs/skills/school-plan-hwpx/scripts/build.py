@@ -193,13 +193,15 @@ def validate(data, masthead_text=None):
                     raise ValueError('Invalid table column alignment')
             elif block['kind'] not in ('heading','subheading','text','note','copy','form'): raise ValueError('Unknown content block')
     check_allowance_docs(data)
+    check_meeting_docs(data)
 
 # 수당을 주는 계획(외부 강사료·교내 지도수당 등)은 지도일지·출석부가 정산 근거라 붙임으로 꼭 넣고,
 # 두 붙임은 붙임 1·2처럼 이어서 둔다(2026-12-08 선생님 요청). 수당을 주지 않으면 "allowance": false.
 ALLOWANCE_WORDS=re.compile(r'수당|강사료|강사비')
 LOG_ATT_NAMES={'log':'지도일지','attendance':'출석부'}
 
-def allowance_words(data):
+def plan_text(data):
+    """예산 항목 이름·표 칸·글 블록을 한데 모은 글(붙임 검사가 낱말을 찾는 곳)."""
     parts=[]
     if isinstance(data.get('budget'),dict):
         parts+=[str(i.get('name','')) for i in budget_items(data['budget'])[0]]
@@ -207,7 +209,10 @@ def allowance_words(data):
         for b in page:
             if b['kind']=='table':parts+=[str(c) for row in b['rows'] for c in row]
             elif isinstance(b.get('text'),str):parts.append(b['text'])
-    return sorted(set(ALLOWANCE_WORDS.findall(' '.join(parts))))
+    return ' '.join(parts)
+
+def allowance_words(data):
+    return sorted(set(ALLOWANCE_WORDS.findall(plan_text(data))))
 
 def check_allowance_docs(data):
     flag=data.get('allowance')
@@ -215,7 +220,7 @@ def check_allowance_docs(data):
         raise ValueError('allowance는 true(수당을 줌) 또는 false(수당 없음)로 적어 주세요')
     words=allowance_words(data)
     if not (flag if flag is not None else bool(words)):return
-    pages=[(i,forms.form_key(p[0].get('form'))) for i,p in enumerate(data['pages']) if p[0].get('kind')=='form']
+    pages=[(i,k) for i,k in form_pages(data) if k in LOG_ATT_NAMES]
     why=f"('{'·'.join(words)}'가 있어요)" if words else ''
     missing=[n for k,n in LOG_ATT_NAMES.items() if k not in {k2 for _,k2 in pages}]
     if missing:
@@ -229,6 +234,42 @@ def check_allowance_docs(data):
         nums=[int(m.group(1)) for m in nums]
         if nums!=list(range(nums[0],nums[0]+len(nums))):
             raise ValueError(f"지도일지·출석부 붙임 번호가 이어지지 않아요({', '.join('붙임 '+str(n) for n in nums)}). 붙임 1·2처럼 이어서 매겨 주세요.")
+
+def form_pages(data):
+    """(쪽 번호, form 종류) — 첫 블록이 form인 쪽."""
+    return [(i,forms.form_key(p[0].get('form'))) for i,p in enumerate(data['pages']) if p[0].get('kind')=='form']
+
+def label_no(block):
+    m=re.search(r'붙임\s*(\d+)',str(block.get('label','')))
+    return int(m.group(1)) if m else None
+
+# 협의회비를 쓰는 계획은 협의록과 참석자 명부를 붙임으로 꼭 넣는다. 협의회비 집행에는 명부가 늘 필요하다
+# (2026-12-15 칠서초 선생님). 명부는 협의록 바로 다음 쪽에 둔다(협의록의 "붙임 N 참석자 명부 참고"가
+# 그 명부를 가리킨다). 협의회비를 쓰지 않으면 "meeting_fee": false.
+MEETING_WORDS=re.compile(r'협의회비')
+MEETING_NAMES={'minutes':'협의록','roster':'참석자 명부'}
+
+def check_meeting_docs(data):
+    flag=data.get('meeting_fee')
+    if flag is not None and not isinstance(flag,bool):
+        raise ValueError('meeting_fee는 true(협의회비를 씀) 또는 false(협의회비 없음)로 적어 주세요')
+    found=bool(MEETING_WORDS.search(plan_text(data)))
+    if not (flag if flag is not None else found):return
+    pages=[(i,k) for i,k in form_pages(data) if k in MEETING_NAMES]
+    missing=[n for k,n in MEETING_NAMES.items() if k not in {k2 for _,k2 in pages}]
+    why="('협의회비'가 있어요)" if found else ''
+    if missing:
+        raise ValueError(f"협의회비를 쓰는 계획이에요{why}. 협의회비 집행에는 협의록과 참석자 명부가 늘 필요해요. "
+                         f"{'·'.join(missing)}를 form 블록(\"form\": \"minutes\"·\"roster\")으로 붙임에 넣어 주세요. 명부는 협의록 바로 뒤에 둡니다. "
+                         '협의회비를 쓰지 않는 계획이면 맨 위에 "meeting_fee": false를 적어 주세요.')
+    kinds=dict(pages)
+    for i,k in pages:
+        if k=='minutes' and kinds.get(i+1)!='roster':
+            raise ValueError('협의록 바로 다음 쪽에 참석자 명부를 두어 주세요. 협의록의 참석 인원 칸이 "붙임 N 참석자 명부 참고"로 그 명부를 가리켜요.')
+        if k=='minutes':
+            a,b=label_no(data['pages'][i][0]),label_no(data['pages'][i+1][0])
+            if a and b and b!=a+1:
+                raise ValueError(f'협의록(붙임 {a})과 참석자 명부(붙임 {b})의 붙임 번호가 이어지지 않아요. 붙임 {a}·{a+1}처럼 이어서 매겨 주세요.')
 
 # 절 제목 — 기본은 칠서초 근거형 양식의 제목 상자다: 짙은 회색 탭 안의 흰 로마숫자(Ⅰ)와
 # 회색 그러데이션 밑줄 위의 제목. 학교 계획서는 절 제목 자리가 두 갈래(로마숫자형은 표 안,
@@ -574,8 +615,16 @@ def build(data, target, base=None):
                 sec.append(ptext('','text'))
             if block['kind'] in ('copy','form'):
                 if block['kind']=='form':
+                    key=forms.form_key(block['form'])
+                    if key=='minutes':
+                        # 참석 인원 칸이 가리킬 명부 붙임 번호(바로 다음 쪽의 명부)
+                        nxt=data['pages'][pi+1][0] if pi+1<len(data['pages']) else {}
+                        roster=nxt.get('kind')=='form' and forms.form_key(nxt.get('form'))=='roster'
+                        block={**block,'_roster_no':label_no(nxt) if roster else None}
                     moved,summary=forms.bring_form(importer,block)
-                    unify_form(moved)
+                    # 지도일지·출석부만 계획서 글꼴로 맞춘다. 협의록·명부 양식은 선생님이 계획서 안에서
+                    # 고친 것이라 글꼴·선이 이미 계획서와 같다.
+                    if key in LOG_ATT_NAMES:unify_form(moved)
                 else:
                     found=resolve_source(block['source'],base)
                     moved,summary=importer.bring({**block,'_path':found,'_strict':False})
