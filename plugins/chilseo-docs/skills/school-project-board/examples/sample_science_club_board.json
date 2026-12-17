@@ -145,7 +145,8 @@
           {
             "name": "견적서",
             "count": 1,
-            "ready": true
+            "ready": true,
+            "file": "붙임/견적서.csv"
           },
           {
             "name": "지출(지급)품의서",
