@@ -6,9 +6,11 @@
 
 The JSON is the single source: numbering (1. 가. 1) 가)), the 붙임 line and
 "끝." are generated here, so the page and the copy buttons always agree.
+붙임에 file(선생님 컴퓨터의 파일 경로)을 적으면 그 파일을 화면 안에 담고
+'붙임 파일 받기' 단추로 내려받게 한다.
 """
 from __future__ import annotations
-import argparse, datetime, html, json, re, sys
+import argparse, base64, datetime, html, json, re, sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -68,6 +70,50 @@ def lines(data):
             prefix = '붙임  ' if i == 0 else '      '
             end = '  끝.' if i == len(atts) - 1 else ''
             out.append((-1, f'{prefix}{i+1}. {attachment_text(a)}{end}'))
+    return out
+
+# ---------- 붙임 파일 ----------
+# 아티팩트 화면의 downloads.save가 그대로 받는 확장자(2026-12-17 확인). 이 밖의 파일(hwpx 등)은 화면에서 zip 하나로 묶는다.
+# 화면이 파일을 따로 가져오면(fetch) 실패하므로, 파일은 화면 안에 base64로 담는다.
+DOWNLOAD_TYPES = frozenset('gif png jpg jpeg webp mp4 webm mov txt json md docx pptx epub csv ttf html svg pdf xlsx zip'.split())
+FILE_LIMIT = 8_000_000  # 화면 한 장에 담는 붙임 파일 합계(바이트). base64로 늘어나도 아티팩트 한도(16MiB) 안에 들게
+BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+def file_paths(att):
+    """붙임 한 건의 file 칸: 경로 하나(글자) 또는 여러 개(목록)."""
+    f = att.get('file')
+    return [] if not f else [f] if isinstance(f, str) else list(f)
+
+def safe_name(title):
+    """붙임 제목을 그대로 파일 이름으로 쓴다. 띄어쓰기는 그대로 두고, 파일 이름에 쓸 수 없는 글자만 '-'로 바꾼다."""
+    name = re.sub(r'\s+', ' ', BAD_NAME.sub('-', title)).strip().rstrip('. ')
+    return name or '붙임'
+
+def zip_name(title):
+    return safe_name(title) + ' 붙임.zip'
+
+def attachment_files(data, base):
+    """붙임의 file을 읽어 화면에 담을 파일 목록을 만든다. 경로는 JSON이 있는 폴더(base) 기준이거나 절대 경로.
+    내려받는 이름은 붙임 제목 + 원래 확장자(예: 2026. 3차 기초학력 향상도 검사 통계 요약.xlsx). 앞에 '붙임1_'을 붙이지 않는다."""
+    atts = data.get('attachments') or []
+    out, used, total = [], set(), 0
+    for i, a in enumerate(atts, 1):
+        for p in file_paths(a):
+            path = Path(p).expanduser()
+            if not path.is_absolute(): path = Path(base) / path
+            if not path.is_file(): raise ValueError(f'붙임 파일을 찾지 못했어요: {p}')
+            raw = path.read_bytes()
+            if not raw: raise ValueError(f'붙임 파일이 비어 있어요: {p}')
+            total += len(raw)
+            if total > FILE_LIMIT: raise ValueError('화면에 담는 붙임 파일은 모두 합쳐 8MB 이하로 해 주세요')
+            ext = path.suffix.lower()
+            stem = safe_name(a['name']) + (' (가명판)' if a.get('masked') else '')
+            name, n = stem + ext, 2
+            while name.lower() in used: name, n = f'{stem} ({n}){ext}', n + 1
+            used.add(name.lower())
+            out.append({'no': i if len(atts) > 1 else 0, 'title': a['name'], 'name': name,
+                        'direct': ext[1:] in DOWNLOAD_TYPES, 'masked': bool(a.get('masked')),
+                        'size': len(raw), 'data': base64.b64encode(raw).decode('ascii')})
     return out
 
 def plain_body(body):
@@ -181,6 +227,10 @@ def validate(data):
         fields(row, 'attachments 항목', ('name',))
         if 'count' in row and (type(row['count']) is not int or row['count'] < 1): raise ValueError('attachments.count에 1 이상의 정수를 적어 주세요')
         if 'ready' in row and not isinstance(row['ready'], bool): raise ValueError('attachments.ready를 true 또는 false로 적어 주세요')
+        if 'masked' in row and not isinstance(row['masked'], bool): raise ValueError('attachments.masked를 true 또는 false로 적어 주세요')
+        f = row.get('file')
+        if f is not None and not (isinstance(f, str) and f.strip() or isinstance(f, list) and all(isinstance(x, str) and x.strip() for x in f)):
+            raise ValueError('attachments.file에 파일 경로를 글자 하나나 글자 목록으로 적어 주세요')
     for key in ('approval', 'cooperation'):
         for row in data.get(key) or []: fields(row, key + ' 항목', ('role',), ('name',))
     if data.get('footer') is not None: fields(data['footer'], 'footer', optional=('doc_no', 'address', 'phone', 'fax', 'disclosure'))
@@ -316,7 +366,7 @@ def check(data):
     # V2-5 붙임
     atts = data.get('attachments') or []
     if atts:
-        missing = [a['name'] for a in atts if not a.get('ready')]
+        missing = [a['name'] for a in atts if not a.get('ready', bool(file_paths(a)))]
         add('V2-5', '붙임', 'warn' if missing else 'ok',
             f'아직 없는 붙임: {", ".join(missing)}' if missing else f'붙임 {len(atts)}건이 준비됐어요')
 
@@ -346,7 +396,7 @@ def overall(results):
 
 # ---------- page ----------
 
-def render(data, results):
+def render(data, results, files=()):
     body = lines(data)
     page = {
         'school': data['school'], 'slogan': data.get('slogan', ''), 'receiver': data.get('receiver', ''),
@@ -356,6 +406,7 @@ def render(data, results):
         'approval': data.get('approval') or [], 'cooperation': data.get('cooperation') or [],
         'footer': data.get('footer') or {}, 'ledger': data.get('ledger') or [], 'todo': data.get('todo') or [],
         'links': data.get('links') or [], 'checks': results, 'status': overall(results),
+        'files': list(files), 'zip_name': zip_name(data['title']),
     }
     payload = json.dumps(page, ensure_ascii=False).replace('</', '<\\/')
     out = TEMPLATE.read_text()
@@ -370,6 +421,7 @@ def main():
     try:
         data = json.loads(a.input.read_text())
         results = check(data)
+        files = attachment_files(data, a.input.resolve().parent)
     except json.JSONDecodeError:
         print('JSON 형식을 확인해 주세요.', file=sys.stderr); return 2
     except (OSError, UnicodeError):
@@ -384,7 +436,7 @@ def main():
         print('고칠 곳이 있어 화면을 만들지 않았어요.', file=sys.stderr); return 1
     try:
         a.output.parent.mkdir(parents=True, exist_ok=True)
-        a.output.write_text(render(data, results))
+        a.output.write_text(render(data, results, files))
     except (OSError, ValueError) as e:
         print(f'화면을 만들지 못했어요: {e}', file=sys.stderr); return 2
     print(f'화면을 만들었어요: {a.output}')

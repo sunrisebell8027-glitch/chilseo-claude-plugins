@@ -14,6 +14,8 @@ its due date is still open, [확인 필요] blanks are counted; with budget, eve
 its ledger lines and no line spends more than its 편성액; with approval, finished documents carry
 a document number and every 기안문 passes the 기안문 checks, and the 길잡이 answers say which
 documents are needed. The last lines say what to do now and next. A failed check writes no page.
+A 기안문 붙임 with file (a path on the teacher's computer) is embedded in the page and shown in the
+붙임 파일 tile with a download button.
 """
 import argparse, base64, datetime as dt, html as html_lib, json, re, sys
 from pathlib import Path
@@ -482,12 +484,25 @@ def embed_images(data, base):
             img['data'] = f"data:{IMAGE_TYPES[path.suffix.lower()]};base64," + base64.b64encode(raw).decode('ascii')
 
 
+def embed_files(data, base):
+    """기안문 붙임의 file을 읽어 보드에 담는다: [{id, title, zip, files}]. 경로는 보드 JSON이 있는 폴더 기준.
+    읽기와 이름 규칙은 기안문 스킬(build_gongmun.attachment_files)과 같다. 화면 한 장에 담는 합계도 같은 한도를 쓴다."""
+    out, total = [], 0
+    for doc in data.get('docs', []):
+        if not doc.get('draft'): continue
+        files = gm.attachment_files(doc['draft'], base)
+        total += sum(f['size'] for f in files)
+        if total > gm.FILE_LIMIT: raise ValueError('보드에 담는 붙임 파일은 모두 합쳐 8MB 이하로 해 주세요')
+        if files: out.append({'id': doc['id'], 'title': doc['title'], 'zip': gm.zip_name(doc['title']), 'files': files})
+    return out
+
+
 def shown_images(row):
     """화면에 넣을 그림: 파일 경로는 빼고 설명과 넣어 둔 그림만."""
     return [{'alt': m['alt'], 'data': m['data']} for m in row.get('images', []) if m.get('data')]
 
 
-def page_data(data, results):
+def page_data(data, results, files=()):
     normalize(data)
     today = day(data['updated'])
     use = features(data)
@@ -519,12 +534,12 @@ def page_data(data, results):
             'period': ' ~ '.join(fmt(p) for p in data.get('period', [])), 'updated': fmt(data['updated']),
             'decide': decide, 'docs': docs, 'ledger': ledger(data) if use['budget'] else [], 'schedule': schedule,
             'now': now['id'] if now else None, 'next': nxt['id'] if nxt else None,
-            'log': log, 'checks': results, 'guide': guide_data(data)}
+            'log': log, 'checks': results, 'guide': guide_data(data), 'files': list(files)}
 
 
-def render(data, results):
+def render(data, results, files=()):
     html = TEMPLATE.read_text(encoding='utf-8')
-    payload = json.dumps(page_data(data, results), ensure_ascii=False).replace('</', '<\\/')
+    payload = json.dumps(page_data(data, results, files), ensure_ascii=False).replace('</', '<\\/')
     title = html_lib.escape(data.get('page_title') or data['project'] + ' 보드')
     return html.replace('__PAGE_TITLE__', title).replace('"__BOARD_DATA__"', payload)
 
@@ -538,6 +553,7 @@ def main():
         data = json.loads(Path(a.input).read_text(encoding='utf-8'))
         results = check(data)
         embed_images(data, Path(a.input).resolve().parent)
+        files = embed_files(data, Path(a.input).resolve().parent)
     except (OSError, json.JSONDecodeError, ValueError, KeyError) as e:
         print(f'검사하지 못했어요: {e}', file=sys.stderr); sys.exit(2)
     except (TypeError, AttributeError, IndexError):
@@ -552,7 +568,7 @@ def main():
     out = Path(a.output)
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render(data, results), encoding='utf-8')
+        out.write_text(render(data, results, files), encoding='utf-8')
     except OSError as e:
         print(f'화면을 저장하지 못했어요: 저장 경로를 확인해 주세요. {e}', file=sys.stderr); sys.exit(2)
     print(out)

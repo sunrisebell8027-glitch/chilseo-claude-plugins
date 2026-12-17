@@ -30,7 +30,7 @@
     {"text": "예산과목: 동아리활동 > 과학 탐구 동아리 > 교육운영비"}
   ],
   "attachments": [
-    {"name": "견적서", "count": 1, "ready": true},
+    {"name": "견적서", "count": 1, "ready": true, "file": "붙임/견적서.csv"},
     {"name": "지출(지급)품의서", "count": 1, "ready": false}
   ],
   "approval": [{"role": "기안자"}, {"role": "교감"}, {"role": "교장"}],
