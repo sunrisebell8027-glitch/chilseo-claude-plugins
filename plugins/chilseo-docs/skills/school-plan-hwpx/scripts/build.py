@@ -53,7 +53,8 @@ SCRIPTS = Path(__file__).resolve().parent
 SKILL = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 from import_fragment import Importer
-import forms
+import forms, table_text
+from fixed_forms import fixed_form
 DEFAULT_TEMPLATE = SKILL/'templates'/'chilseo_plan_template.hwpx'
 NS = {k: f'http://www.hancom.co.kr/hwpml/2011/{v}' for k,v in [('hp','paragraph'),('hh','head'),('hc','core')]}
 NS['opf']='http://www.idpf.org/2007/opf/'
@@ -81,16 +82,27 @@ def budget_items(b):
     return [{'formula':f"{b['unit_price']:,}원 × {b['headcount']}명",'amount':b['total'],
              'factors':[b['unit_price'],b['headcount']]}],b['total']
 
-def formula_product(formula):
-    """'5,000원 × 106명 × 2회' -> 1060000; None if a factor has no number."""
-    product=1
-    for part in re.split(r'[×xX*]',formula):
-        m=re.search(r'\d[\d,]*',part)
-        if not m:return None
-        product*=int(m.group().replace(',',''))
-    return product
+def products(formula):
+    """곱하는 자리마다 숫자를 하나씩 골라 나올 수 있는 값. '1명당 3,000원 × 120명'은 360,000도, '2대 2일 × 450,000원'은 1,800,000도 된다.
+    센 수가 괄호 밖에 있으면 괄호 안은 설명이라 고르지 않는다: '2,000원 × 58명(재적 60명)'은 116,000뿐이다."""
+    text=forms.join_counts(formula).split('=')[0]
+    terms=[t for t in re.split(rf'(?:{forms.TERMS})(?![^()]*\))',text) if re.search(r'\d',t)]
+    if len(terms)>1 and all(re.search(rf'{forms.PRICE}|[×*]',t) for t in terms):      # 더한 산출식은 항마다 셈해서 더한다. '교원 제외', '원고료 포함'은 항이 아니다
+        out={0}
+        for t in terms:out={a+b for a in out for b in products(t)}
+        return out
+    if not re.search(forms.PRICE,re.sub(r'\([^()]*\)',' ',text)):      # 값이 괄호 안에만 있으면 설명이 아니다: '1학기(50,000원 × 4회)'
+        text=re.sub(rf'(?:{forms.LABEL}\s*)?\(([^()]*{forms.PRICE}[^()]*)\)',r' × \1 ',text)
+    out={1}
+    for part in re.split(r'(?:[×*]|(?<![A-Za-z])[xX](?![A-Za-z]))(?![^()]*\))',text):
+        bare=re.sub(r'\([^()]*\)|\[[^\[\]]*\]',' ',part)
+        if re.search(r'\d',re.sub(forms.LABEL,' ',bare)):part=bare
+        found=[int(n.replace(',','')) for n in re.findall(r'\d[\d,]*',part)]
+        if found:out={a*n for a in out for n in {*found,math.prod(found)}}
+    return out
 
-def validate(data, masthead_text=None):
+def validate_shape(data):
+    """입력의 꼴만 본다. annexes.py도 같은 말로 알려 주려고 나누어 둔다."""
     if not isinstance(data,dict): raise ValueError('입력 JSON은 객체로 작성해 주세요')
     for key in ('title','pages'):
         if not data.get(key): raise ValueError(f'{key} 항목을 입력해 주세요')
@@ -120,6 +132,8 @@ def validate(data, masthead_text=None):
                     raise ValueError('copy 블록의 to는 글자로 적어 주세요')
                 if not isinstance(block.get('replace',[]),list) or not isinstance(block.get('clear',[]),list):
                     raise ValueError('copy 블록의 replace와 clear는 목록으로 적어 주세요')
+                if not all(isinstance(r,list) and len(r)==2 and all(isinstance(x,str) for x in r) for r in block.get('replace',[])):
+                    raise ValueError('replace는 ["바꿀 글", "새 글"] 쌍의 목록으로 적어 주세요')
             elif block['kind']=='table':
                 rows=block.get('rows'); widths=block.get('widths'); align=block.get('align')
                 if not isinstance(rows,list) or not rows or not isinstance(widths,list) or not widths or any(type(w) not in (int,float) or not math.isfinite(w) or w<=0 for w in widths):
@@ -127,8 +141,21 @@ def validate(data, masthead_text=None):
                 if any(not isinstance(row,list) or len(row)!=len(widths) for row in rows): raise ValueError('Nonrectangular table: 표의 칸 수를 맞춰 주세요')
                 if align is not None and (not isinstance(align,list) or len(align)!=len(widths) or any(a not in ALIGN for a in align)):
                     raise ValueError('Invalid table column alignment: 표의 align을 확인해 주세요')
+                if 'group' in block:
+                    if not isinstance(block['group'],bool):raise ValueError('표의 group은 true 또는 false로 적어 주세요')
+                    names=[r[0] for r in rows[1:]];seen=[n for i,n in enumerate(names) if i==0 or names[i-1]!=n]
+                    if block['group'] and len(seen)!=len(set(seen)):raise ValueError('같은 묶음은 이어서 적어 주세요. 떨어져 있으면 한 칸으로 묶을 수 없어요')
             elif block['kind']=='form': pass
             elif not isinstance(block.get('text'),str): raise ValueError('각 글 블록에 text를 입력해 주세요')
+    if 'budget' in data:
+        budget=data['budget']
+        if not isinstance(budget,dict) or not budget:
+            raise ValueError('budget에 예산 항목과 합계를 입력해 주세요')
+        if 'items' in budget and (not isinstance(budget['items'],list) or not all(isinstance(i,dict) for i in budget['items'])):
+            raise ValueError('budget의 items를 예산 항목 목록으로 입력해 주세요')
+
+def validate(data, masthead_text=None):
+    validate_shape(data)
     if data.get('title_lines') not in (None,1,2):
         raise ValueError('title_lines는 1(한 줄) 또는 2(두 줄)로 적어 주세요. 빼면 길이를 보고 정해요')
     style=data.get('section_style','box')
@@ -142,18 +169,13 @@ def validate(data, masthead_text=None):
     if data.get('event_date'):datetime.date.fromisoformat(data['event_date'])
     if 'budget' in data:
         budget=data['budget']
-        if not isinstance(budget,dict) or not budget:
-            raise ValueError('budget에 예산 항목과 합계를 입력해 주세요')
-        if 'items' in budget:
-            if not isinstance(budget['items'],list) or not all(isinstance(i,dict) for i in budget['items']):
-                raise ValueError('budget의 items를 예산 항목 목록으로 입력해 주세요')
-        elif any(type(budget.get(k)) is not int for k in ('unit_price','headcount','total')):
+        if 'items' not in budget and any(type(budget.get(k)) is not int for k in ('unit_price','headcount','total')):
             raise ValueError('budget의 unit_price, headcount, total을 정수로 입력해 주세요')
         items,total=budget_items(budget)
         if not items or type(total) is not int or total<=0: raise ValueError('Budget values must be positive integers')
         for item in items:
             if type(item.get('amount')) is not int or item['amount']<=0: raise ValueError('Budget values must be positive integers')
-            if item.get('formula') and (not isinstance(item['formula'],str) or formula_product(item['formula'])!=item['amount']): raise ValueError('Budget calculation mismatch')
+            if item.get('formula') and (not isinstance(item['formula'],str) or item['amount'] not in products(item['formula'])|{forms.formula_value(item['formula'])}): raise ValueError('Budget calculation mismatch')
         if sum(i['amount'] for i in items)!=total: raise ValueError('Budget calculation mismatch')
         budget_tables=[block for page in data['pages'] for block in page
                        if block['kind']=='table' and any('금액' in str(c) for c in block['rows'][0])]
@@ -197,8 +219,10 @@ def validate(data, masthead_text=None):
 
 # 수당을 주는 계획(외부 강사료·교내 지도수당 등)은 지도일지·출석부가 정산 근거라 붙임으로 꼭 넣고,
 # 두 붙임은 붙임 1·2처럼 이어서 둔다(2026-12-08 선생님 요청). 수당을 주지 않으면 "allowance": false.
+# 결과 보고에는 빈 양식을 넣지 않는다. 내용을 적은 것을 챙기라고 annexes.py가 알린다. 협의회비도 같다.
 ALLOWANCE_WORDS=re.compile(r'수당|강사료|강사비')
 LOG_ATT_NAMES={'log':'지도일지','attendance':'출석부'}
+ROLL_ALIKE={'club_roll':'attendance'}   # 동아리활동 출석부도 수당 정산의 출석부로 본다
 
 def plan_text(data):
     """예산 항목 이름·표 칸·글 블록을 한데 모은 글(붙임 검사가 낱말을 찾는 곳)."""
@@ -218,9 +242,10 @@ def check_allowance_docs(data):
     flag=data.get('allowance')
     if flag is not None and not isinstance(flag,bool):
         raise ValueError('allowance는 true(수당을 줌) 또는 false(수당 없음)로 적어 주세요')
+    if flag is None and table_text.is_result(data):return
     words=allowance_words(data)
     if not (flag if flag is not None else bool(words)):return
-    pages=[(i,k) for i,k in form_pages(data) if k in LOG_ATT_NAMES]
+    pages=[(i,ROLL_ALIKE.get(k,k)) for i,k in form_pages(data) if ROLL_ALIKE.get(k,k) in LOG_ATT_NAMES]
     why=f"('{'·'.join(words)}'가 있어요)" if words else ''
     missing=[n for k,n in LOG_ATT_NAMES.items() if k not in {k2 for _,k2 in pages}]
     if missing:
@@ -253,6 +278,7 @@ def check_meeting_docs(data):
     flag=data.get('meeting_fee')
     if flag is not None and not isinstance(flag,bool):
         raise ValueError('meeting_fee는 true(협의회비를 씀) 또는 false(협의회비 없음)로 적어 주세요')
+    if flag is None and table_text.is_result(data):return
     found=bool(MEETING_WORDS.search(plan_text(data)))
     if not (flag if flag is not None else found):return
     pages=[(i,k) for i,k in form_pages(data) if k in MEETING_NAMES]
@@ -320,6 +346,7 @@ FORM_OUTER='0.5 mm'      # 지도일지·출석부 큰 표 바깥 테두리
 TITLE_ONE_PT=18          # 한 줄 제목 글자 크기(두 줄일 때는 16pt)
 TITLE_BOX_WIDTH=47622-2*141   # 제목 칸 너비 - 안쪽 여백(HWPUNIT)
 TITLE_FIT=0.92                # 글자 폭 어림의 오차를 생각해 칸의 92%까지만 한 줄로 본다
+CELL_FIT=0.97                 # 표 칸 글자 폭 어림의 여유
 LATIN_ADVANCE={'upper':0.64,'lower':0.52,'·':0.30,'~':0.60,'-':0.36,',':0.28}
 
 def text_width(text,face,size_pt,bold=False):
@@ -333,6 +360,21 @@ def text_width(text,face,size_pt,bold=False):
         elif ch.isascii() and ch.islower():em+=LATIN_ADVANCE['lower']
         else:em+=LATIN_ADVANCE.get(ch,0.5)
     return round(em*size_pt*100*(1.03 if bold else 1))
+
+def cell_lines(text,width,face,size_pt=10,bold=False):
+    """표 칸에서 글이 차지하는 줄 수. 낱말 단위로 줄을 바꾸고, 칸보다 긴 낱말은 글자 단위로 나눈다."""
+    # 어림 폭이 칸의 98.8%여도 한/글은 줄을 바꾼다(2026-12-26 확인). 97%까지만 한 줄로 본다
+    room=(width-TABLE_CELL_MARGIN['left']-TABLE_CELL_MARGIN['right'])*CELL_FIT;total=0
+    for line in str(text).split('\n'):
+        n=1;x=0
+        for word in re.findall(r'\S+\s*',line):
+            w=text_width(word.rstrip(),face,size_pt,bold)
+            if x and x+w>room:n+=1;x=0
+            if w>room:n+=math.ceil(w/room)-1;x=w%room
+            else:x+=w
+            x+=text_width(word[len(word.rstrip()):],face,size_pt,bold)
+        total+=n
+    return max(1,total)
 
 def title_lines(title,face,force=None):
     """제목 줄 목록. 한 줄(18pt)이 칸에 들면 한 줄, 아니면 두 줄(16pt).
@@ -360,13 +402,25 @@ def mark_width(mark,face,size_pt,lead=0):
     adv=FONT_ADVANCE.get(face,DEFAULT_ADVANCE)
     em=sum(adv['hangul'] if '가'<=ch<='힣' else adv['digit'] if ch.isdigit() else adv.get(ch,0.5) for ch in mark)
     return round((em+adv[' ']+lead*adv.get('space',0.5))*size_pt*100)
-def cell_border(ri,ci,ncols,nrows=None):
+def group_spans(block):
+    """묶음 표("group": true)의 첫 칸: 줄 번호 → 아래로 묶을 줄 수. 위 칸에 묶인 줄은 0. 묶지 않으면 빈 사전."""
+    if not block.get('group'):return {}
+    rows=block['rows'];spans={};ri=1
+    while ri<len(rows):
+        n=1
+        while ri+n<len(rows) and rows[ri+n][0]==rows[ri][0]:n+=1
+        spans[ri]=n
+        for k in range(1,n):spans[ri+k]=0
+        ri+=n
+    return spans
+
+def cell_border(ri,ci,ncols,nrows=None,span=1):
     """Return (left, right, top, bottom, fill) for a cell by its position.
     Each side is (type, width, color). nrows=None: the last row is unknown."""
     left=TABLE_OUTER if ci==0 else TABLE_INNER
     right=TABLE_OUTER if ci==ncols-1 else TABLE_INNER
     top=TABLE_OUTER if ri==0 else TABLE_HEAD_RULE if ri==1 else TABLE_INNER
-    bottom=TABLE_HEAD_RULE if ri==0 else TABLE_OUTER if nrows is not None and ri==nrows-1 else TABLE_INNER
+    bottom=TABLE_HEAD_RULE if ri==0 else TABLE_OUTER if nrows is not None and ri+span==nrows else TABLE_INNER
     return (left,right,top,bottom,TABLE_HEAD_FILL if ri==0 else None)
 
 def load_template(template):
@@ -511,16 +565,20 @@ def build(data, target, base=None):
         t=p.find('.//hp:tbl',NS);t.set('id',pid());t.set('rowCnt',str(len(block['rows'])));t.set('colCnt',str(len(block['widths'])));t.set('pageBreak','CELL')
         samples=t.findall('hp:tr',NS);headercell=copy.deepcopy(samples[0][1]);bodycell=copy.deepcopy(samples[1][1])
         for row in t.findall('hp:tr',NS):t.remove(row)
-        fullwidth=47622;weights=block['widths'];widths=[round(fullwidth*w/sum(weights)) for w in weights];widths[-1]=fullwidth-sum(widths[:-1])
+        cell_face=body_face();fullwidth=47622;weights=block['widths'];widths=[round(fullwidth*w/sum(weights)) for w in weights];widths[-1]=fullwidth-sum(widths[:-1])
         totalheight=0;align=[ALIGN[a] for a in block.get('align',['center']*len(widths))]
+        spans=group_spans(block);nrows=len(block['rows']);heights=[]
         for ri,values in enumerate(block['rows']):
             row=E.SubElement(t,q('hp:tr'))
-            # Conservative heights; Hangul reflows long cell text automatically.
-            height=max(2000,max(math.ceil(max(1,len(str(v)))/(max(1,w/1000)))*1400+500 for v,w in zip(values,widths)))
-            totalheight+=height
+            # 줄 높이는 실제 글자 폭으로 센 줄 수에 맞춘다. 글자 수로 어림하면 날짜처럼 숫자가 많은
+            # 한 줄 칸이 두 줄 높이가 되어 표가 들쭉날쭉해진다. 모자라면 한/글이 알아서 늘린다.
+            height=max(cell_lines(v,w,cell_face,bold=ri==0) for ci,(v,w) in enumerate(zip(values,widths)) if ci or spans.get(ri,1)==1)*1300+700
+            totalheight+=height;heights.append(height)
             for ci,(value,width) in enumerate(zip(values,widths)):
+                if ci==0 and spans.get(ri)==0:continue      # 위 칸과 묶인 자리
+                span=spans.get(ri,1) if ci==0 else 1
                 cell=copy.deepcopy(headercell if ri==0 else bodycell);cell.set('header','1' if ri==0 else '0')
-                cell.set('borderFillIDRef',border_fill(cell_border(ri,ci,len(widths),len(block['rows']))))
+                cell.set('borderFillIDRef',border_fill(cell_border(ri,ci,len(widths),nrows,span)))
                 sub=cell.find('hp:subList',NS);sub.set('vertAlign','CENTER')
                 for child in list(sub):sub.remove(child)
                 for line in str(value).split('\n'):sub.append(ptext(line,'cellhead' if ri==0 else 'cell',cell=True,align='CENTER' if ri==0 else align[ci]))
@@ -528,9 +586,11 @@ def build(data, target, base=None):
                 cell.set('hasMargin','1')
                 cell.find('hp:cellMargin',NS).attrib.update({k:str(v) for k,v in TABLE_CELL_MARGIN.items()})
                 cell.find('hp:cellAddr',NS).attrib.update({'colAddr':str(ci),'rowAddr':str(ri)})
-                cell.find('hp:cellSpan',NS).attrib.update({'colSpan':'1','rowSpan':'1'})
+                cell.find('hp:cellSpan',NS).attrib.update({'colSpan':'1','rowSpan':str(span)})
                 cell.find('hp:cellSz',NS).attrib.update({'width':str(width),'height':str(height)})
                 row.append(cell)
+        for ri,n in spans.items():
+            if n>1:t.findall('hp:tr',NS)[ri].find('hp:tc',NS).find('hp:cellSz',NS).set('height',str(sum(heights[ri:ri+n])))
         t.find('hp:sz',NS).attrib.update({'width':str(fullwidth),'height':str(totalheight)})
         inm=t.find('hp:inMargin',NS)
         if inm is not None:inm.attrib.update({k:str(v) for k,v in TABLE_CELL_MARGIN.items()})
@@ -629,8 +689,10 @@ def build(data, target, base=None):
                     found=resolve_source(block['source'],base)
                     moved,summary=importer.bring({**block,'_path':found,'_strict':False})
                 if moved and pi>0 and bi==0:moved[0].set('pageBreak','1')
+                # 결과보고 스킬이 붙임 자리의 숫자를 가려 볼 수 있게 문단 자리와 근거를 남긴다
+                start=len(sec.findall('hp:p',NS))
                 for p in moved:sec.append(p)
-                copied.append(summary)
+                copied.append({**summary,'at':[start,len(sec.findall('hp:p',NS))],'label':block.get('label'),'why':block.get('_why'),'year_ok':block.get('_year_ok'),'given':has_values(block)})
             elif block['kind']=='table':
                 p=table(block)
                 if pi>0 and bi==0:p.set('pageBreak','1')
@@ -720,13 +782,68 @@ def compare_path(target,data):
     word={2:'두',3:'세',4:'네'}.get(n,str(n))
     target=Path(target);return target.with_name(f'{target.stem}_{word} 판 비교{target.suffix}')
 
+def has_values(block):
+    """붙임에 값을 적었나. 칸 이름이나 문항만 바꾼 빈 양식은 아니다."""
+    plain={'kind','form','label','title','variant','fields','areas','stay','average_only'}
+    fields=block.get('fields') or {}
+    names=json.dumps([{k:v for k,v in fields.items() if not k.endswith('이름')},block.get('areas')],ensure_ascii=False)
+    return any(k not in plain and not k.startswith('_') for k in block) or bool(re.search(r'\d',re.sub(r'20\d\d|'+forms.LABEL,'',names)))
+
+DATE=re.compile(r'(?:(?<!\d)(20\d\d)\.\s?)?(?<!\d)(\d{1,2})\.\s?(\d{1,2})\.\s?\(([월화수목금토일])\)|~\s?(\d{1,2})\.\s?\(([월화수목금토일])\)')
+
+def weekday_notices(data):
+    """연도 없이 적은 날짜의 요일이 맞는지(연도까지 적은 날짜는 gate.py가 막는다). 작년 글을 옮기다 남은 날짜가 여기서 드러난다."""
+    texts=[line for page in data['pages'] for b in page for t in ([b['text']] if isinstance(b.get('text'),str) else [str(c) for r in b.get('rows') or [] for c in r]) for line in t.split('\n')]
+    first=re.search(r'(20\d\d)\s?(?:학년도|년|\.)',data['title']) or next((m for t in texts if (m:=re.search(r'(20\d\d)\.\s?\d',t))),None)
+    out=[];base=int(first[1]) if first else 0
+    winter=any(m[2] and int(m[2])<3 for t in texts for m in DATE.finditer(t))      # 겨울방학 보고서는 11·12월에 준비한 날이 앞 해일 수 있다
+    for text in texts if first else []:
+        year,month,sure=base,0,False      # sure: 이 줄에서 연도를 읽었다
+        for m in DATE.finditer(text):
+            if m[1]:year,month,sure=int(m[1]),int(m[2]),True;continue
+            if m[5] and not month:continue
+            mon,day,name=(month,int(m[5]),m[6]) if m[5] else (int(m[2]),int(m[3]),m[4])
+            days={}
+            # '작년(2026. 10. 16.(금))보다 빠른 10. 8.(금)'처럼 앞 날짜와 해가 다를 수 있어 제목의 해도 본다
+            for y in dict.fromkeys([year]+([year+1] if (mon<month if sure else mon<3) else [])+[base]+([base-1] if winter and mon>10 else [])):
+                try:days.setdefault('월화수목금토일'[datetime.date(y,mon,day).weekday()],y)
+                except ValueError:pass
+            if name in days:year=days[name] if days[name]>=year else year
+            else:
+                note=f'날짜 확인: {mon}. {day}.({name})은 '+(f"{next(iter(days.values()))}년에 {next(iter(days))}요일이에요" if days else '없는 날이에요')+'. 작년 날짜가 남았는지 확인해 주세요'
+                if note not in out:out.append(note)
+            month=mon
+    return out
+
+def check_fixed_form(data):
+    """정해진 양식이 있는 사업의 결과 보고는 학교 양식으로 만들지 않는다(2026-12-26 선생님 확인)."""
+    name=fixed_form(data.get('title'))
+    if name and table_text.is_result(data) and not str(data.get('school_form_ok') or '').strip():
+        raise ValueError(f'정해진 양식이 있는 사업이에요({name}). 올해 공문에 붙은 서식을 먼저 찾고, 없으면 작년 파일의 양식을 그대로 써요(school-report-hwpx). '
+                         '선생님이 학교 양식을 원하시면 school_form_ok에 그 말을 적어 주세요')
+
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('input',type=Path);ap.add_argument('-o','--output',type=Path,required=True);args=ap.parse_args()
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('input',type=Path);ap.add_argument('-o','--output',type=Path,required=True)
+    ap.add_argument('--school-form-ok',help='정해진 양식이 있는 사업을 학교 양식으로 만들 때 선생님이 하신 말');args=ap.parse_args()
     try:
         data=json.loads(args.input.read_text())
         validate(data)
+        if args.school_form_ok:data['school_form_ok']=args.school_form_ok
+        check_fixed_form(data)
+        import annexes
+        advice=annexes.public(annexes.recommend(data))
         report=build(pick_variants(data),args.output,base=args.input.parent)
         result={'file':report['file'],'package_checks':'passed','visual_review':'pending'}
+        # 빠진 붙임 추천 — 선생님께 이유와 함께 보여 주고, 뺀 것은 annex_skip에 적는다
+        if advice:result['recommended_annexes']=advice
+        done=table_text.is_result(data)
+        if annexes.checks(data):result['check_in_report' if done else 'check_in_plan']=annexes.checks(data)
+        # 결과 보고 본문에서 표로 쓸 것과 글로 쓸 것(알리기만 한다)
+        if done and table_text.notices(data):result['table_or_text']=table_text.notices(data)
+        # 붙임에서 선생님께 확인할 것([확인 필요]로 둔 칸, 토·일요일인 활동 날짜)
+        to_check=[f"{forms.form_name(c['form'])}: {x}" for c in report['copied'] if c.get('form') for x in c.get('to_check') or []]
+        if done:to_check+=weekday_notices(data)
+        if to_check:result['to_check']=to_check
         if variant_groups(data):
             cmp=build(pick_variants(data,compare=True),compare_path(args.output,data),base=args.input.parent)
             result['compare']=cmp['file']
