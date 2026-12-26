@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__ 견줌표</title>
+<style>
+:root{--bg:#fff;--soft:#f4f5f3;--ink:#23272a;--sub:#5a6166;--line:#dcdfdb;--key:#1f6b4f;--keysoft:#e3f1ea;--warn:#8a4b00;--warnsoft:#fdf1df;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#17191a;--soft:#212426;--ink:#eceeec;--sub:#adb4b1;--line:#373c3e;--key:#83d3b0;--keysoft:#1f3b30;--warn:#f3bd78;--warnsoft:#3a2b16;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#17191a;--soft:#212426;--ink:#eceeec;--sub:#adb4b1;--line:#373c3e;--key:#83d3b0;--keysoft:#1f3b30;--warn:#f3bd78;--warnsoft:#3a2b16;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:960px;margin:0 auto;padding:32px 16px 64px}
+h1{font-size:28px;line-height:1.35;margin:0 0 8px;text-wrap:balance}
+h2{font-size:20px;margin:0 0 12px}
+h3{font-size:16px;margin:0 0 8px}
+h3 span{color:var(--sub);font-weight:400;font-size:14px;margin-left:4px}
+p{margin:0 0 4px;text-wrap:pretty}
+.lead{margin-bottom:16px}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:40px}
+nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:8px;color:var(--ink);text-decoration:none}
+nav a:hover{background:var(--soft)}
+nav a:active{transform:scale(.98)}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--key);outline-offset:2px}
+section{margin-bottom:48px;scroll-margin-top:16px}
+ul{list-style:none;margin:0;padding:0}
+li{padding:16px 0;border-top:1px solid var(--line)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pair>div{padding:12px;background:var(--soft);border-radius:8px;min-width:0}
+.pair .now{background:var(--keysoft)}
+.pair b{display:block;font-size:14px;margin-bottom:4px;color:var(--sub)}
+.pair .now b{color:var(--key)}
+mark{background:none;color:inherit;font-weight:700;text-decoration:underline;text-decoration-color:var(--key);text-decoration-thickness:2px;text-underline-offset:3px}
+.why{color:var(--sub);font-size:14px;margin-top:8px}
+.none{color:var(--sub)}
+.ask{background:var(--warnsoft);color:var(--warn);padding:12px;border-radius:8px;font-weight:600}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;border-top:1px solid var(--line);text-align:right}
+td{white-space:nowrap}
+th:first-child{text-align:left}
+thead th{font-size:14px;color:var(--sub);border-top:0}
+summary{font-size:20px;font-weight:700;min-height:44px;display:flex;align-items:center;cursor:pointer}
+summary::after{content:"펼치기";font-size:14px;font-weight:400;color:var(--sub);margin-left:8px}
+details[open] summary::after{content:"접기"}
+@media(max-width:600px){.pair{grid-template-columns:1fr;gap:8px}h1{font-size:24px}}
+@media print{nav{display:none}li{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<h1>__TITLE__</h1>
+<p class="lead">__LEAD__</p>
+<nav aria-label="바로 가기"><a href="#blank">확인할 빈칸 __BLANK_COUNT__</a><a href="#fill">올해 글로 바꾼 칸 __FILL_COUNT__</a><a href="#keep">__KEEP_NAME__ __KEEP_COUNT__</a></nav>
+<section id="blank"><h2>확인할 빈칸</h2><ul>__BLANKS__</ul></section>
+__COMPARE__
+<section id="fill"><h2>올해 글로 바꾼 칸</h2><ul>__FILLS__</ul></section>
+<section id="keep"><details><summary>__KEEP_NAME__</summary><ul>__KEEPS__</ul></details></section>
+__DROPS__
+<section id="same"><details><summary>바뀌지 않는 글로 본 칸 __SAME_COUNT__</summary><p class="why">제목이나 이름표처럼 짧은 글이에요. 활동 이름, 담당자처럼 올해 달라진 것이 있으면 칸 번호를 알려 주세요.</p><ul>__SAMES__</ul></details></section>
+</main>
+</body>
+</html>
