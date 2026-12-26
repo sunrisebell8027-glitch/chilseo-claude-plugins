@@ -34,7 +34,8 @@ claude plugin install chilseo-docs@chilseo-plugins
 | 이렇게 말하면 | 만들어 드리는 것 | 플러그인 |
 |---|---|---|
 | "○○ 운영 계획서를 학교 양식 한글 파일로 만들어 주세요" | 내부결재용 계획서(HWPX), 예산·요일 검산 | [chilseo-docs](plugins/chilseo-docs/README.md) |
-| "○○ 지출 품의 기안문을 만들어 주세요" | 에듀파인에 붙여 넣을 제목·본문, 예산 장부, 검산 결과 | chilseo-docs |
+| "작년 결과보고 서식에 올해 내용을 넣어 주세요" | 올해 결과보고 한글 파일(HWPX), 작년과 견줌표, 확인할 빈칸 목록 | chilseo-docs |
+| "○○ 지출 품의 기안문을 만들어 주세요" | 에듀파인에 붙여 넣을 제목·본문, 붙임 파일 받기, 예산 장부, 검산 결과 | chilseo-docs |
 | "○학년 ○○ 체험학습 가정통신문을 만들어 주세요" | 학교 양식 가정통신문(HWPX)과 보호자용 미리보기 | chilseo-docs |
 | "○○ 프로젝트 보드를 만들어 주세요. 무엇부터 해야 해요?" | 정할 것·할 일 흐름(할 일마다 자료)·지금 할 일과 다음 할 일이 담긴 보드. 학교 사업이면 필요한 문서까지 | chilseo-docs |
 | "처음이에요. 시작하기 도와주세요." | 준비물 확인·설치, 학교 설정 저장, 할 수 있는 일 안내 | chilseo-docs |
@@ -77,6 +78,7 @@ Claude Code 대신 Claude 앱(웹·데스크톱의 채팅 화면)을 쓰신다�
 
 1. **zip 파일을 받습니다.** 저장소의 [Releases](https://github.com/sunrisebell8027-glitch/chilseo-claude-plugins/releases)에서 필요한 스킬 zip을 받습니다. 압축은 풀지 않습니다.
    - 계획서 만들기: `school-plan-hwpx.zip`
+   - 결과보고 만들기: `school-report-hwpx.zip`과 `school-plan-hwpx.zip` (둘 다 올립니다)
    - 기안문 만들기: `school-gongmun-draft.zip`
    - 가정통신문 만들기: `school-newsletter.zip`
    - 프로젝트 보드(정할 것과 할 일 순서, 학교 사업이면 필요한 문서): `school-project-board.zip`

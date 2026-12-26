@@ -9,7 +9,7 @@
   2. residue   미완성 자리표시자가 남았는지 (○○, ____, {{ }}, TODO, 예시 …)
   3. budget    예산표 합계 = 항목 합
   4. weekday   `2026. 8. 3.(월)` 의 요일이 실제 달력과 맞는지
-  5. attend    출석부 열 수 = 3 + 운영일수 + 2
+  5. attend    출석부 열 수 = 3 + 운영일수 + 뒤 칸(계·연락처 2 또는 비고 1)
   6. secnum    절 번호가 연속인지
   7. empty     필수 슬롯이 비었는지
 
@@ -195,7 +195,7 @@ def check_budget(tabs):
         amtcol = next((c for c in range(t["cols"]) if "금액" in g.get((0, c), "")), None)
         if amtcol is None:
             continue
-        items, total = [], None
+        items, every, total = [], [], None
         for r in range(1, t["rows"]):
             label = " ".join(g.get((r, c), "") for c in range(amtcol))
             m = re.search(r"\d[\d,]*", g.get((r, amtcol), ""))
@@ -206,10 +206,12 @@ def check_budget(tabs):
                 total = v
             else:
                 items.append(v)
+                # 한 칸에 금액을 여러 줄 적은 표(품목 둘을 한 칸에)도 있다
+                every += [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", g.get((r, amtcol), ""))]
         if total is None or not items:
             continue
         checked += 1
-        if sum(items) != total:
+        if total not in (sum(items), sum(every)):
             return Finding("budget", False, True,
                            f"합계 불일치: 항목합 {sum(items):,} ≠ 표기 {total:,}")
     return Finding("budget", True, True,
@@ -234,23 +236,30 @@ def check_weekday(paras, tabs):
     return Finding("weekday", True, True, f"날짜 {tot}건 요일 일치")
 
 
+ATTEND_TAIL = ("계", "연락처", "비고")
+
+
 def check_attend(tabs, days=None):
-    """출석부: 열 = 3(번호·학반·성명) + 운영일수 + 2(계·연락처)."""
+    """출석부: 열 = 3(번호·학반·성명/이름) + 운영일수 + 뒤 칸(계·연락처 또는 비고)."""
     for t in tabs:
         g = _cellgrid(t)
         head = [g.get((1, c), "") or g.get((0, c), "") for c in range(t["cols"])]
-        if not ("성명" in head and any("출석" in x for x in
+        if not (("성명" in head or "이름" in head) and any("출석" in x for x in
                                        [g.get((0, c), "") for c in range(t["cols"])])):
             continue
+        if any("불참" in g.get((0, c), "") for c in range(t["cols"])):
+            continue   # 현장체험학습 불참자 명단의 '출석여부' 칸 — 날짜별 출석부가 아니다
         dcols = [h for h in head if re.match(r"\d{1,2}/\d{1,2}", h)]
         if days is not None and len(dcols) != days:
             return Finding("attend", False, True,
                            f"출석부 날짜열 {len(dcols)}개 ≠ 운영일수 {days}")
-        expect = 3 + len(dcols) + 2
+        tail = [h for h in head if h.replace(" ", "") in ATTEND_TAIL]
+        n_tail = len(tail) or 2
+        expect = 3 + len(dcols) + n_tail
         if t["cols"] != expect:
             return Finding("attend", False, True,
-                           f"출석부 열 {t['cols']} ≠ 3+{len(dcols)}+2={expect}")
-        return Finding("attend", True, True, f"출석부 {t['cols']}열 = 3+{len(dcols)}일+2 일치")
+                           f"출석부 열 {t['cols']} ≠ 3+{len(dcols)}+{n_tail}={expect}")
+        return Finding("attend", True, True, f"출석부 {t['cols']}열 = 3+{len(dcols)}일+{n_tail} 일치")
     return Finding("attend", True, True, "출석부 없음(건너뜀)")
 
 
@@ -293,7 +302,8 @@ def check_concat(paras):
         if len(s) < 12:
             continue
         # 첫 글자 위치를 뺀 나머지에서 글머리 기호나 로마숫자 절이 나오면 의심
-        m = re.search(r"\S\s*([❍○◦●]|[ⅠⅡⅢⅣⅤⅥⅦⅧ]\s+\S)", s[1:])
+        # "문제없으면 ○, 조치가 필요하면 ×"·"○표 하세요"처럼 표시 방법을 알리는 ○는 글머리가 아니다
+        m = re.search(r"\S\s*([❍○◦●](?!\s?(?:[,)×]|표\s))|[ⅠⅡⅢⅣⅤⅥⅦⅧ]\s+\S)", s[1:])
         if m:
             bad.append(s[:44])
     if bad:

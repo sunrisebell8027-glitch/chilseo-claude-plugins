@@ -5,8 +5,16 @@ R=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(R/'scripts'))
 import build,gate,fix_namespaces
 EXAMPLE=R/'examples/sample_reading_week.json'
+
+
+def body_example():
+    """예시 계획서의 본문만(지도일지·출석부 쪽을 빼고 수당 검사를 끔) — 본문·표 모양 시험용."""
+    data = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+    data['pages'] = [p for p in data['pages'] if p[0]['kind'] != 'form']
+    data['allowance'] = False
+    return data
 class BuildTests(unittest.TestCase):
- def setUp(self):self.data=json.loads(EXAMPLE.read_text())
+ def setUp(self):self.data=body_example()
  def test_non_object_input_has_korean_error(self):
   with tempfile.TemporaryDirectory() as tmp:
    source=Path(tmp)/'입력.json';source.write_text('[]')
@@ -137,9 +145,11 @@ class BuildTests(unittest.TestCase):
   for i in heads[1:]:
    if body[i].get('pageBreak')=='1':continue
    self.assertEqual(text(body[i-1]),'',text(body[i]))
-  marks=[p for p in body if re.match(r'^[가-하]\. ',text(p))]
+  # 표지 뒤는 고정폭 빈칸, 내어쓰기는 표지+고정폭 빈칸 폭(양쪽 정렬에도 둘째 줄이 맞는다)
+  marks=[p for p in body if re.match(r'^[가-하]\.\S',text(p)) and p.find('./hp:run/hp:t/hp:fwSpace',ns) is not None]
   self.assertTrue(marks)
-  for p in marks:self.assertEqual(intent[p.get('paraPrIDRef')],build.HANG_INDENT)
+  want=str(-build.mark_width('가.','한컴산뜻돋움',11))
+  for p in marks:self.assertEqual(intent[p.get('paraPrIDRef')],want)
  def test_blank_line_before_section_box(self):
   with tempfile.TemporaryDirectory() as tmp:
    out=Path(tmp)/'상자빈줄.hwpx';build.build(copy.deepcopy(self.data),out)
@@ -240,7 +250,7 @@ class BuildTests(unittest.TestCase):
 
 class SectionBoxTests(unittest.TestCase):
  """절 제목은 기본으로 칠서초 근거형 제목 상자(회색 탭 Ⅰ │ 밑줄 위 제목)다."""
- def setUp(self):self.data=json.loads(EXAMPLE.read_text())
+ def setUp(self):self.data=body_example()
  def boxes(self,out):
   with zipfile.ZipFile(out) as z:
    sec=E.fromstring(z.read('Contents/section0.xml'));head=E.fromstring(z.read('Contents/header.xml'))
