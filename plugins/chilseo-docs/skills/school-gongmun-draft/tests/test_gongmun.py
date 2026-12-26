@@ -30,7 +30,11 @@ class GongmunTests(unittest.TestCase):
   self.assertTrue(body[-1][1].endswith('교육운영비  끝.'))
  def test_copy_text_keeps_number_and_text_on_one_line(self):
   text=g.plain_body(g.lines(self.data))
-  self.assertIn('\n  가. 용도: 과학',text);self.assertIn('\n      가) 리트머스',text);self.assertIn('\n\n붙임  1. 견적서',text)
+  nb='\u00a0'
+  self.assertIn('\n'+nb*2+'가. 용도: 과학',text);self.assertIn('\n'+nb*6+'가) 리트머스',text);self.assertIn('\n\n붙임'+nb*2+'1. 견적서',text)
+  # 에듀파인이 줄이지 않게 이어진 빈칸은 모두 묶음 빈칸, 낱말 사이 한 칸은 보통 빈칸
+  self.assertNotIn('  ',text);self.assertIn('용도: 과학',text)
+  self.assertEqual(g.plain_line(2,'1) 일정'),nb*4+'1) 일정')
  def test_wrong_multiplication(self):
   self.item(4,0,0)['text']='리트머스 종이: 3,000원*12모둠=35,000원'
   self.assertEqual(by_id(g.check(self.data))['C1']['status'],'fail')
