@@ -22,6 +22,7 @@ from pathlib import Path
 
 import build_gongmun as gm  # 기안문 스킬의 파일을 그대로 복사해 둔다(같은지 tests에서 본다)
 import guide
+import version_notice
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE.parent / 'assets' / 'board.html'
@@ -549,6 +550,8 @@ def main():
     ap.add_argument('input'); ap.add_argument('-o', '--output')
     ap.add_argument('--check', action='store_true', help='검사만 하고 화면은 만들지 않아요')
     a = ap.parse_args()
+    old = version_notice.notice()
+    if old: print(old, file=sys.stderr)  # 검사에서 멈춰도 보이게 맨 먼저 알린다
     try:
         data = json.loads(Path(a.input).read_text(encoding='utf-8'))
         results = check(data)

@@ -2,6 +2,7 @@
 import copy, json, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
+os.environ['CHILSEO_SKIP_VERSION_CHECK'] = '1'  # 시험은 인터넷을 쓰지 않는다
 HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent
 sys.path.insert(0, str(SKILL / 'scripts'))
